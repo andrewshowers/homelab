@@ -337,6 +337,113 @@
           {% for k, v in pve_host_backup_wanted.items() %}{% if (pve_host_backup_current[k] | default('') | string)
           != (v | string) %}{{ k }} {% endif %}{% endfor %}
 
+# Notifications (pmxcfs, through the API) -------------------------------
+
+- name: Discord notifications
+  when: pve_host_discord_webhook | length > 0
+  vars:
+    pve_host_discord_url: "{% raw %}https://discord.com/api/webhooks/{{ secrets.token }}{% endraw %}"
+    pve_host_discord_header: "name=Content-Type,value={{ 'application/json' | b64encode }}"
+    pve_host_discord_settings:
+      - --url
+      - "{{ pve_host_discord_url }}"
+      - --method
+      - post
+      - --header
+      - "{{ pve_host_discord_header }}"
+      - --body
+      - "{{ pve_host_discord_body | b64encode }}"
+    pve_host_discord_secret_arg:
+      - --secret
+      - "name=token,value={{ pve_host_discord_webhook.split('/api/webhooks/') | last | b64encode }}"
+  block:
+    - name: Check the Discord webhook URL
+      ansible.builtin.assert:
+        that: pve_host_discord_webhook is match('^https://(discord|discordapp)[.]com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+$')
+        fail_msg: pve_host_discord_webhook isn't a Discord webhook URL.
+        quiet: true
+
+    - name: Read the webhook targets
+      ansible.builtin.command: pvesh get /cluster/notifications/endpoints/webhook --output-format json
+      register: pve_host_webhooks
+      changed_when: false
+      check_mode: false
+
+    - name: Note the existing Discord target
+      ansible.builtin.set_fact:
+        pve_host_discord_current: >-
+          {{ pve_host_webhooks.stdout | from_json
+             | selectattr('name', 'equalto', pve_host_discord_name) | first | default({}) }}
+
+    - name: Add the Discord target
+      ansible.builtin.command:
+        argv: >-
+          {{ ['pvesh', 'create', '/cluster/notifications/endpoints/webhook', '--name', pve_host_discord_name]
+             + pve_host_discord_settings + pve_host_discord_secret_arg }}
+      changed_when: true
+      no_log: true
+      when: pve_host_discord_current | length == 0
+
+    - name: Update the Discord target
+      ansible.builtin.command:
+        argv: >-
+          {{ ['pvesh', 'set', '/cluster/notifications/endpoints/webhook/' ~ pve_host_discord_name]
+             + pve_host_discord_settings
+             + (pve_host_discord_secret_arg if pve_host_discord_set_secret | bool else []) }}
+      changed_when: true
+      no_log: "{{ pve_host_discord_set_secret | bool }}"
+      when:
+        - pve_host_discord_current | length > 0
+        - pve_host_discord_set_secret | bool
+          or (pve_host_discord_current.url | default('')) != pve_host_discord_url
+          or (pve_host_discord_current.method | default('')) != 'post'
+          or (pve_host_discord_current.body | default('')) != (pve_host_discord_body | b64encode)
+          or (pve_host_discord_current.header | default([])) != [pve_host_discord_header]
+
+    - name: Read the notification matchers
+      ansible.builtin.command: pvesh get /cluster/notifications/matchers --output-format json
+      register: pve_host_matchers
+      changed_when: false
+      check_mode: false
+
+    - name: Note the existing Discord matcher
+      ansible.builtin.set_fact:
+        pve_host_discord_matcher: >-
+          {{ pve_host_matchers.stdout | from_json
+             | selectattr('name', 'equalto', pve_host_discord_matcher_name) | first | default({}) }}
+
+    - name: Route the chosen severities to Discord
+      ansible.builtin.command:
+        argv:
+          - pvesh
+          - "{{ 'create' if pve_host_discord_matcher | length == 0 else 'set' }}"
+          - "/cluster/notifications/matchers{{ '' if pve_host_discord_matcher | length == 0 else '/' ~ pve_host_discord_matcher_name }}"
+          - "{{ '--name' if pve_host_discord_matcher | length == 0 else '--mode' }}"
+          - "{{ pve_host_discord_matcher_name if pve_host_discord_matcher | length == 0 else 'all' }}"
+          - --target
+          - "{{ pve_host_discord_name }}"
+          - --match-severity
+          - "{{ pve_host_discord_severities | join(',') }}"
+      changed_when: true
+      when: >-
+        pve_host_discord_matcher | length == 0
+        or (pve_host_discord_matcher.target | default([])) != [pve_host_discord_name]
+        or (pve_host_discord_matcher['match-severity'] | default([]) | join(',')) != (pve_host_discord_severities | join(','))
+
+- name: Read the mail-to-root target
+  ansible.builtin.command: pvesh get /cluster/notifications/endpoints/sendmail/mail-to-root --output-format json
+  register: pve_host_mail_to_root
+  changed_when: false
+  check_mode: false
+  when: pve_host_disable_mail_to_root | bool
+
+- name: Turn off mail-to-root
+  ansible.builtin.command: pvesh set /cluster/notifications/endpoints/sendmail/mail-to-root --disable 1
+  changed_when: true
+  when:
+    - pve_host_disable_mail_to_root | bool
+    - not ((pve_host_mail_to_root.stdout | from_json).disable | default(false) | bool)
+
 # sshd ----------------------------------------------------------------
 # Debian's sshd_config includes sshd_config.d/ first, and the first value
 # sshd reads wins, so this overrides the PermitRootLogin line Proxmox

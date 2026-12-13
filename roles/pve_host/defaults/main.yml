@@ -68,3 +68,23 @@ pve_host_pbs_storage: {}
 #     all: 1
 #     mode: snapshot
 pve_host_backup_job: {}
+
+# Notifications to a Discord channel: a webhook target plus a matcher for
+# the severities below. The full webhook URL (a secret: from the vault).
+# Only its id/token part is stored, as a Proxmox secret, at creation; to
+# change it later, pass -e pve_host_discord_set_secret=true. Empty skips.
+pve_host_discord_webhook: ""
+pve_host_discord_set_secret: false
+pve_host_discord_name: discord
+# Matchers and targets share one namespace, so the matcher needs its own name.
+pve_host_discord_matcher_name: "{{ pve_host_discord_name }}-alerts"
+pve_host_discord_severities: [warning, error, unknown]
+# Handlebars, rendered by Proxmox (hence raw, so Ansible leaves the braces
+# alone). Kept short: Discord rejects messages over 2000 characters, and a
+# task log can be longer.
+pve_host_discord_body: >-
+  {% raw %}{"content": "**{{ escape title }}** ({{ severity }}) - details in Proxmox → Administration → Tasks"}{% endraw %}
+
+# Turn off the built-in mail-to-root target (an unconfigured mail setup
+# only fills the local queue).
+pve_host_disable_mail_to_root: false

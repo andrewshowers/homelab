@@ -25,6 +25,9 @@ until its variable is set, so one role fits a laptop node and a server.
   datastore, namespace, user, fingerprint). Prune runs on the PBS side.
 - **A backup job** (Datacenter > Backup), through `pvesh`, compared on
   every run.
+- **Discord notifications**: a webhook target (the webhook's id/token kept
+  as a Proxmox secret) and a matcher for chosen severities, plus an option
+  to turn off the built-in `mail-to-root` target.
 
 Out of scope on purpose: `/etc/network/interfaces` and `/etc/hosts` (the
 installer writes them, and a bad template can lock you out of a node),
@@ -52,11 +55,22 @@ which goes through the API, never through templated files.
 | `pve_host_next_id_upper` | `0` | Highest VMID offered; set both or neither |
 | `pve_host_permit_root_login` | `""` | `PermitRootLogin` value; empty leaves sshd alone |
 | `pve_host_pbs_storage` | `{}` | PBS storage: `id`, `server`, `datastore`, `namespace`, `username` (an API token, `user@realm!token`), `fingerprint`, `password` (the token secret) |
+| `pve_host_discord_webhook` | `""` | Full Discord webhook URL (a secret); empty skips notifications |
+| `pve_host_discord_set_secret` | `false` | Set the stored id/token again (after rotating the webhook) |
+| `pve_host_discord_name` | `discord` | Target name |
+| `pve_host_discord_matcher_name` | `discord-alerts` | Matcher name (targets and matchers share one namespace) |
+| `pve_host_discord_severities` | `[warning, error, unknown]` | Severities sent to Discord |
+| `pve_host_discord_body` | short title + severity | Message body (Proxmox Handlebars, so wrapped in `{% raw %}`). Discord rejects messages over 2000 characters |
+| `pve_host_disable_mail_to_root` | `false` | Turn off the built-in `mail-to-root` target |
 | `pve_host_backup_job` | `{}` | Backup job: `id`, `schedule`, `storage`, and `options` (vzdump job options by API name) |
 
-The token secret in `pve_host_pbs_storage.password` should come from a
-vault variable. It is only used when the storage is created, and the task
-that uses it has `no_log`. To change it later, use the GUI or `pvesh set`.
+The token secret in `pve_host_pbs_storage.password` and the webhook URL in
+`pve_host_discord_webhook` should come from vault variables. The webhook's
+id/token is only written at creation (or with
+`pve_host_discord_set_secret`), since Proxmox doesn't return secrets to
+compare against. The PBS token secret is only used when the storage is
+created; to change it later, use the GUI or `pvesh set`. Tasks that pass
+either secret have `no_log`.
 
 ## Example
 
