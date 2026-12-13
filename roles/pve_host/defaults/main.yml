@@ -88,3 +88,21 @@ pve_host_discord_body: >-
 # Turn off the built-in mail-to-root target (an unconfigured mail setup
 # only fills the local queue).
 pve_host_disable_mail_to_root: false
+
+# API users for automation (for example community.proxmox from the
+# controller), through the API. Each gets its own role with exactly these
+# privileges, the role on each ACL path (for the user and its token), and
+# one privilege-separated token. Proxmox shows a token secret only at
+# creation, so the role writes it to <pve_host_api_token_dir>/<user>!<token>.token
+# (mode 0600, JSON; the secret is "value") and never prints it: copy it
+# into the vault, then delete the file. Removing a user, privilege or path
+# here leaves it on the node.
+#   - user: ansible@pve
+#     token: provision
+#     role: AnsibleProvision
+#     privs: [VM.Allocate, VM.Audit, ...]
+#     acls:
+#       - {path: /vms}
+#       - {path: /storage/local-zfs}
+pve_host_api_users: []
+pve_host_api_token_dir: /root

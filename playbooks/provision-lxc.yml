@@ -1,0 +1,9 @@
+---
+# Creates containers through each node's API (role pve_lxc), from the
+# controller: the play hosts are the Proxmox nodes, but no task connects to
+# them over SSH. Configure the new containers with their own playbook.
+- name: Provision LXC containers
+  hosts: pve_managed
+  gather_facts: false
+  roles:
+    - pve_lxc

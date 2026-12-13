@@ -135,3 +135,34 @@ adguard_rewrites_username: admin
 adguard_rewrites_password: "{{ vault_adguard_password }}"
 adguard_rewrites_domain: home.arpa
 adguard_rewrites: "{{ lab_services | selectattr('dns', 'defined') | list }}"
+
+# --- technitium, technitium_records (technitium) -----------------------------
+# In a real inventory these go in group_vars/technitium/.
+technitium_version: "15.6.2"
+technitium_sha256: 51f2d4ebaf156a85035e820afde5e1d428f1920a37d7f0c65203fb1766917e08
+technitium_dotnet_version: "10.0.16-1"
+technitium_admin_password: "{{ vault_technitium_admin_password }}"
+technitium_settings:
+  forwarders: ["https://dns10.quad9.net/dns-query (9.9.9.10)"]
+  forwarderProtocol: Https
+  enableBlocking: true
+  blockListUrls: [https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt]
+technitium_zones:
+  - {zone: home.arpa, type: Primary}
+  - {zone: 2.0.192.in-addr.arpa, type: Forwarder, forwarder: 192.0.2.1, protocol: Udp}
+technitium_records_password: "{{ vault_technitium_admin_password }}"
+technitium_records_zone: home.arpa
+technitium_records: "{{ lab_services | selectattr('dns', 'defined') | list }}"
+
+# --- pve_lxc (pve_managed) ----------------------------------------------------
+# Per node: in a real inventory these go in host_vars/<node>.yml. The API
+# user comes from pve_host_api_users on that node.
+# pve_lxc_api_user: ansible@pve
+# pve_lxc_api_token_id: provision
+# pve_lxc_api_token_secret: "{{ vault_pve2_api_token_secret }}"
+# pve_lxc_ca_path: "{{ inventory_dir }}/pki/pve2-root-ca.pem"
+# pve_lxc_pubkeys: "{{ authorized_keys_keys }}"
+# pve_lxc_templates: [debian-13-standard_13.6-1_amd64.tar.zst]
+# pve_lxc_containers:
+#   - {vmid: 254, hostname: dns1, template: debian-13-standard_13.6-1_amd64.tar.zst,
+#      ip: 192.0.2.54/24, gw: 192.0.2.1, nameserver: 192.0.2.1, cores: 2, memory: 1024}

@@ -36,12 +36,15 @@ commits (`compose_app`), each reached through its own Cloudflare Tunnel.
 | [`authorized_keys`](roles/authorized_keys/README.md) | One list of SSH public keys for every host, symlink-safe on a Proxmox node |
 | [`homepage`](roles/homepage/README.md) | Homepage dashboard under Docker Compose, configured entirely from variables |
 | [`adguard_rewrites`](roles/adguard_rewrites/README.md) | AdGuard Home DNS rewrites kept in sync with a list, through its API |
+| [`technitium`](roles/technitium/README.md) | Technitium DNS Server from a pinned release, configured through its API: admin password, settings, zones |
+| [`technitium_records`](roles/technitium_records/README.md) | A records in a Technitium zone kept in sync with a list, through its API |
 | [`tailscale`](roles/tailscale/README.md) | Tailscale, logged in once, with a path for migrating a node's identity |
 | [`jellyfin`](roles/jellyfin/README.md) | Jellyfin with an Intel GPU passed into the container |
 | [`ai_stack`](roles/ai_stack/README.md) | Open WebUI and LiteLLM under Docker Compose |
 | [`pi_sandbox`](roles/pi_sandbox/README.md) | A container for the Pi coding agent, reaching models only through LiteLLM |
 | [`pbs_host_backup`](roles/pbs_host_backup/README.md) | Host directories (data pools, `/etc`) to Proxmox Backup Server on a timer. Runs on the Proxmox node |
-| [`pve_host`](roles/pve_host/README.md) | Proxmox VE 9 host settings: no-subscription repo, ZFS ARC ceiling, lid handling and kernel arguments for a laptop node, VMID range, PBS storage and backup job, Discord notifications. Runs on the node |
+| [`pve_host`](roles/pve_host/README.md) | Proxmox VE 9 host settings: no-subscription repo, ZFS ARC ceiling, lid handling and kernel arguments for a laptop node, VMID range, PBS storage and backup job, Discord notifications, API users and tokens for automation. Runs on the node |
+| [`pve_lxc`](roles/pve_lxc/README.md) | LXC containers created through a node's API with `community.proxmox`, from the controller |
 | [`etc_hosts`](roles/etc_hosts/README.md) | Names pinned in `/etc/hosts`, for hosts that must resolve without DNS. Used on the Proxmox node for the backup server |
 | [`net_config_pull`](roles/net_config_pull/README.md) | Nightly OPNsense and RouterOS config copies over SSH with pinned host keys, kept when they change. Runs on the Proxmox node |
 | [`pbs_stale_check`](roles/pbs_stale_check/README.md) | Hourly check that every backup group on Proxmox Backup Server has a recent snapshot, with a weekly summary. Runs on the backup server |
@@ -73,6 +76,9 @@ it.
    ```bash
    ansible-galaxy collection install -r requirements.yml
    ```
+
+   `pve_lxc` also needs `proxmoxer` and `requests` next to Ansible (with a
+   pipx install: `pipx inject ansible proxmoxer==2.3.0 requests`).
 
 2. Create your private repo from the examples:
 

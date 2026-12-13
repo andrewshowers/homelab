@@ -1,0 +1,16 @@
+---
+# Technitium DNS Server: runtime, service, settings and zones (technitium),
+# then the A records from the service list (technitium_records).
+# Records only: --tags records.
+- name: Technitium DNS
+  hosts: technitium
+  become: false        # already root in LXC
+  roles:
+    - role: baseline
+      tags: [base]
+    - role: disable_ipv6
+      tags: [base]
+    - role: technitium
+      tags: [server]
+    - role: technitium_records
+      tags: [records]

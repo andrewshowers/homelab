@@ -444,6 +444,135 @@
     - pve_host_disable_mail_to_root | bool
     - not ((pve_host_mail_to_root.stdout | from_json).disable | default(false) | bool)
 
+# API users and tokens (through the API) --------------------------------
+# One role per user, ACLs for the user and its token, and a
+# privilege-separated token whose secret is written once to a root-only
+# file on the node (Proxmox shows a token secret only at creation).
+
+- name: API users
+  when: pve_host_api_users | length > 0
+  block:
+    - name: Check the API user settings
+      ansible.builtin.assert:
+        that:
+          - item.user is match('^[^@!\s]+@(pve|pam)$')
+          - item.token is match('^[A-Za-z][A-Za-z0-9._-]*$')
+          - item.role is match('^[A-Za-z][A-Za-z0-9._-]*$')
+          - not (item.role is match('^PVE'))
+          - item.privs | default([]) | length > 0
+          - item.acls | default([]) | length > 0
+          - item.acls | rejectattr('path', 'match', '^/') | list | length == 0
+        fail_msg: >-
+          Each pve_host_api_users entry needs user (name@pve), token, role
+          (not a built-in PVE* role), privs and acls (absolute paths). See
+          roles/pve_host/README.md.
+        quiet: true
+      loop: "{{ pve_host_api_users }}"
+      loop_control:
+        label: "{{ item.user | default('?') }}"
+
+    - name: Read the roles, users and ACLs
+      ansible.builtin.command: "pvesh get {{ item }} --output-format json"
+      loop:
+        - /access/roles
+        - /access/users --full 1
+        - /access/acl
+      register: pve_host_access
+      changed_when: false
+      check_mode: false
+
+    - name: Note the current roles, users and ACLs
+      ansible.builtin.set_fact:
+        pve_host_roles_now: "{{ pve_host_access.results[0].stdout | from_json }}"
+        pve_host_users_now: "{{ pve_host_access.results[1].stdout | from_json }}"
+        pve_host_acl_now: "{{ pve_host_access.results[2].stdout | from_json }}"
+
+    - name: Create or update the roles
+      ansible.builtin.command:
+        argv:
+          - pvesh
+          - "{{ 'create' if pve_host_role_now | length == 0 else 'set' }}"
+          - "/access/roles{{ '' if pve_host_role_now | length == 0 else '/' ~ item.role }}"
+          - "{{ '--roleid' if pve_host_role_now | length == 0 else '--privs' }}"
+          - "{{ item.role if pve_host_role_now | length == 0 else item.privs | sort | join(',') }}"
+          - "{{ '--privs' if pve_host_role_now | length == 0 else '--append' }}"
+          - "{{ item.privs | sort | join(',') if pve_host_role_now | length == 0 else '0' }}"
+      changed_when: true
+      loop: "{{ pve_host_api_users }}"
+      loop_control:
+        label: "{{ item.role }}"
+      vars:
+        pve_host_role_now: "{{ pve_host_roles_now | selectattr('roleid', 'equalto', item.role) | first | default({}) }}"
+      when: >-
+        pve_host_role_now | length == 0
+        or (pve_host_role_now.privs | default('')).split(',') | select | sort | list != item.privs | sort | list
+
+    - name: Create the users
+      ansible.builtin.command:
+        argv:
+          - pvesh
+          - create
+          - /access/users
+          - --userid
+          - "{{ item.user }}"
+          - --comment
+          - "{{ item.comment | default('Managed by Ansible (pve_host)') }}"
+      changed_when: true
+      loop: "{{ pve_host_api_users }}"
+      loop_control:
+        label: "{{ item.user }}"
+      when: pve_host_users_now | selectattr('userid', 'equalto', item.user) | list | length == 0
+
+    # The secret goes straight from pvesh into the file; nothing is printed.
+    - name: Create the tokens, secret to a root-only file
+      ansible.builtin.shell:
+        cmd: >-
+          umask 077 &&
+          pvesh create '/access/users/{{ item.user }}/token/{{ item.token }}'
+          --privsep 1 --comment 'Managed by Ansible (pve_host)' --output-format json
+          > '{{ pve_host_api_token_dir }}/{{ item.user }}!{{ item.token }}.token'
+      changed_when: true
+      no_log: true
+      loop: "{{ pve_host_api_users }}"
+      loop_control:
+        label: "{{ item.user }}!{{ item.token }}"
+      vars:
+        pve_host_user_now: "{{ pve_host_users_now | selectattr('userid', 'equalto', item.user) | first | default({}) }}"
+      when: >-
+        pve_host_user_now.tokens | default([])
+        | selectattr('tokenid', 'equalto', item.token) | list | length == 0
+
+    - name: Grant the role on each path, to the user and its token
+      ansible.builtin.command:
+        argv:
+          - pvesh
+          - set
+          - /access/acl
+          - --path
+          - "{{ item.1.path }}"
+          - --roles
+          - "{{ item.0.role }}"
+          - --users
+          - "{{ item.0.user }}"
+          - --tokens
+          - "{{ item.0.user }}!{{ item.0.token }}"
+          - --propagate
+          - "{{ '1' if item.1.propagate | default(true) else '0' }}"
+      changed_when: true
+      loop: "{{ pve_host_api_users | subelements('acls') }}"
+      loop_control:
+        label: "{{ item.0.user }} {{ item.1.path }}"
+      vars:
+        pve_host_acl_match: >-
+          {{ pve_host_acl_now
+             | selectattr('path', 'equalto', item.1.path)
+             | selectattr('roleid', 'equalto', item.0.role)
+             | selectattr('propagate', 'equalto', 1 if item.1.propagate | default(true) else 0)
+             | map(attribute='ugid') | list }}
+      when: >-
+        item.0.user not in pve_host_acl_match
+        or (item.0.user ~ '!' ~ item.0.token) not in pve_host_acl_match
+
 # sshd ----------------------------------------------------------------
 # Debian's sshd_config includes sshd_config.d/ first, and the first value
 # sshd reads wins, so this overrides the PermitRootLogin line Proxmox

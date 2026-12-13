@@ -1,0 +1,36 @@
+---
+# Required, no defaults (asserted at the top of tasks/main.yml):
+#   technitium_version: "15.6.2"
+#   technitium_sha256: "<sha256 of DnsServerPortable.tar.gz for that version>"
+#   technitium_dotnet_version: "10.0.16-1"   # aspnetcore-runtime-10.0 from Microsoft's repo
+#   technitium_admin_password: "{{ vault_technitium_admin_password }}"
+
+# Versioned build from Technitium's archive, checked against technitium_sha256.
+technitium_url: "https://download.technitium.com/dns/archive/{{ technitium_version }}/DnsServerPortable.tar.gz"
+
+# Microsoft's Debian repo for the ASP.NET Core runtime. Pinned so only the
+# .NET packages come from it.
+technitium_dotnet_repo: "https://packages.microsoft.com/debian/13/prod"
+technitium_dotnet_key_url: https://packages.microsoft.com/keys/microsoft-2025.asc
+technitium_dotnet_gpg_sha256: d45224d594d969f084232deaaf97c58ca502a9d964c362d7aaef5a76e16b3dd1
+
+technitium_app_dir: /opt/technitium/dns
+technitium_config_dir: /etc/dns
+technitium_log_dir: /var/log/technitium/dns
+
+# Web console and API (HTTP). The role talks to it on 127.0.0.1.
+technitium_web_port: 5380
+
+# Settings set through /api/settings/set, by API parameter name. Lists are
+# sent comma-separated. Compared with /api/settings/get on every run; only
+# differing ones are sent. Empty leaves every setting at its default.
+#   forwarders: ["https://dns.example/dns-query (192.0.2.53)"]
+#   forwarderProtocol: Https
+#   enableBlocking: true
+#   blockListUrls: [https://example.com/hosts.txt]
+technitium_settings: {}
+
+# Zones created if missing (never changed or deleted by the role).
+#   - {zone: home.arpa, type: Primary}
+#   - {zone: 2.0.192.in-addr.arpa, type: Forwarder, forwarder: 192.0.2.1, protocol: Udp}
+technitium_zones: []

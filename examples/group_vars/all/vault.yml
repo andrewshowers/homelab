@@ -45,3 +45,9 @@ vault_example_tunnel_token: "CHANGEME"           # Cloudflare Tunnel token
 
 # adguard_rewrites
 vault_adguard_password: "CHANGEME"
+
+# technitium, technitium_records
+vault_technitium_admin_password: "CHANGEME"      # 12+ characters
+
+# pve_lxc (token written by pve_host_api_users on the node)
+vault_pve2_api_token_secret: "CHANGEME"

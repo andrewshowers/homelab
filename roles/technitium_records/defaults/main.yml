@@ -1,0 +1,14 @@
+---
+# Required, no defaults:
+#   technitium_records_password: "{{ vault_technitium_admin_password }}"
+#   technitium_records: list of {dns, ip} (or {name, ip}; dns wins). Other
+#     keys are ignored, so a list of services can be passed as is.
+
+technitium_records_user: admin
+technitium_records_url: "http://127.0.0.1:5380"
+# The primary zone the records go in (it must exist; role technitium
+# creates it). Names are <dns>.<zone>.
+technitium_records_zone: home.arpa
+technitium_records_ttl: 300
+# Delete A records in the zone that aren't listed. Off: they're reported.
+technitium_records_prune: false

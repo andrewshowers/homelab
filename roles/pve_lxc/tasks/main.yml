@@ -1,0 +1,113 @@
+---
+- name: Check required variables
+  ansible.builtin.assert:
+    that:
+      - pve_lxc_api_user | default('') | length > 0
+      - pve_lxc_api_token_id | default('') | length > 0
+      - pve_lxc_api_token_secret | default('') | length > 0
+      - pve_lxc_ca_path | length > 0
+      - pve_lxc_containers | rejectattr('vmid', 'defined') | list | length == 0
+      - pve_lxc_containers | map(attribute='vmid') | unique | length == pve_lxc_containers | length
+      - pve_lxc_containers | rejectattr('hostname', 'defined') | list | length == 0
+      - pve_lxc_containers | rejectattr('ip', 'defined') | list | length == 0
+      - pve_lxc_containers | rejectattr('gw', 'defined') | list | length == 0
+      - pve_lxc_containers | rejectattr('template', 'defined') | list | length == 0
+      - pve_lxc_containers | map(attribute='template') | difference(pve_lxc_templates) | length == 0
+    fail_msg: >-
+      Set pve_lxc_api_user, _token_id, _token_secret and pve_lxc_ca_path, and
+      give every container a unique vmid, hostname, ip, gw and a template
+      listed in pve_lxc_templates. See roles/pve_lxc/README.md.
+    quiet: true
+  delegate_to: localhost
+
+# The community.proxmox modules don't support check mode: in --check they
+# are skipped, so only this summary shows what a run would do.
+- name: Show the wanted containers
+  ansible.builtin.debug:
+    msg: >-
+      {{ item.vmid }} {{ item.hostname }} {{ item.ip }}
+      {{ (pve_lxc_defaults | combine(item)).cores }} cores,
+      {{ (pve_lxc_defaults | combine(item)).memory }} MiB,
+      {{ (pve_lxc_defaults | combine(item)).disk_gb }} GB on
+      {{ (pve_lxc_defaults | combine(item)).storage }}
+  loop: "{{ pve_lxc_containers }}"
+  loop_control:
+    label: "{{ item.vmid }}"
+
+- name: Download the templates
+  community.proxmox.proxmox_template:
+    api_host: "{{ pve_lxc_api_host }}"
+    api_user: "{{ pve_lxc_api_user }}"
+    api_token_id: "{{ pve_lxc_api_token_id }}"
+    api_token_secret: "{{ pve_lxc_api_token_secret }}"
+    ca_path: "{{ pve_lxc_ca_path }}"
+    node: "{{ pve_lxc_node }}"
+    storage: "{{ pve_lxc_template_storage }}"
+    content_type: vztmpl
+    template: "{{ item }}"
+    timeout: 300
+    state: present
+  loop: "{{ pve_lxc_templates }}"
+  delegate_to: localhost
+
+# Created once. With pve_lxc_update, existing containers get the settings
+# the module can change in place (cores, memory, swap, network, DNS, onboot,
+# startup, tags); off by default because the module then reports a change
+# on every run. Root disk size and template are creation-only.
+- name: Create or update the containers
+  community.proxmox.proxmox:
+    api_host: "{{ pve_lxc_api_host }}"
+    api_user: "{{ pve_lxc_api_user }}"
+    api_token_id: "{{ pve_lxc_api_token_id }}"
+    api_token_secret: "{{ pve_lxc_api_token_secret }}"
+    ca_path: "{{ pve_lxc_ca_path }}"
+    node: "{{ pve_lxc_node }}"
+    vmid: "{{ c.vmid }}"
+    hostname: "{{ c.hostname }}"
+    ostemplate: "{{ pve_lxc_template_storage }}:vztmpl/{{ c.template }}"
+    unprivileged: true
+    cores: "{{ c.cores }}"
+    memory: "{{ c.memory }}"
+    swap: "{{ c.swap }}"
+    disk_volume:
+      storage: "{{ c.storage }}"
+      size: "{{ c.disk_gb }}"
+    netif:
+      net0: "name=eth0,bridge={{ c.bridge }},ip={{ c.ip }},gw={{ c.gw }}"
+    nameserver: "{{ c.nameserver | default(omit, true) }}"
+    searchdomain: "{{ c.searchdomain | default(omit, true) }}"
+    onboot: "{{ c.onboot }}"
+    startup: "{{ [c.startup] if c.startup | length > 0 else omit }}"
+    features: "{{ c.features if c.features | length > 0 else omit }}"
+    tags: "{{ c.tags if c.tags | length > 0 else omit }}"
+    description: "{{ c.description }}"
+    pubkey: "{{ pve_lxc_pubkeys | join('\n') if pve_lxc_pubkeys | length > 0 else omit }}"
+    timeout: 300
+    update: "{{ pve_lxc_update | bool }}"
+    state: present
+  loop: "{{ pve_lxc_containers }}"
+  loop_control:
+    label: "{{ item.vmid }} {{ item.hostname }}"
+  vars:
+    c: "{{ pve_lxc_defaults | combine(item) }}"
+  delegate_to: localhost
+
+- name: Start the containers
+  community.proxmox.proxmox:
+    api_host: "{{ pve_lxc_api_host }}"
+    api_user: "{{ pve_lxc_api_user }}"
+    api_token_id: "{{ pve_lxc_api_token_id }}"
+    api_token_secret: "{{ pve_lxc_api_token_secret }}"
+    ca_path: "{{ pve_lxc_ca_path }}"
+    node: "{{ pve_lxc_node }}"
+    vmid: "{{ item.vmid }}"
+    # Given, not looked up: a container created seconds ago can be listed
+    # without its name yet, which fails the module's lookup.
+    hostname: "{{ item.hostname }}"
+    timeout: 120
+    state: started
+  loop: "{{ pve_lxc_containers }}"
+  loop_control:
+    label: "{{ item.vmid }} {{ item.hostname }}"
+  when: (pve_lxc_defaults | combine(item)).start | bool
+  delegate_to: localhost

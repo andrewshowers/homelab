@@ -1,0 +1,46 @@
+# Managed by Ansible (technitium). Upstream's systemd.service from the
+# release tarball, with paths from the role's variables.
+[Unit]
+Description=Technitium DNS Server
+After=network.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dns-server
+Group=dns-server
+SyslogIdentifier=dns-server
+
+WorkingDirectory={{ technitium_app_dir }}
+ReadWritePaths={{ technitium_config_dir }} {{ technitium_log_dir }}
+
+Environment="OPENSSL_ENABLE_SHA1_SIGNATURES=1"
+
+ExecStart=/usr/bin/dotnet {{ technitium_app_dir }}/DnsServerApp.dll {{ technitium_config_dir }}
+
+Restart=always
+RestartSec=10
+
+LockPersonality=true
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectSystem=strict
+RemoveIPC=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

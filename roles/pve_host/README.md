@@ -28,6 +28,10 @@ until its variable is set, so one role fits a laptop node and a server.
 - **Discord notifications**: a webhook target (the webhook's id/token kept
   as a Proxmox secret) and a matcher for chosen severities, plus an option
   to turn off the built-in `mail-to-root` target.
+- **API users for automation**, through `pvesh`: a role with exactly the
+  listed privileges, ACLs for the user and its privilege-separated token,
+  and the token itself. The token secret goes to a root-only file on the
+  node, never to Ansible's output.
 
 Out of scope on purpose: `/etc/network/interfaces` and `/etc/hosts` (the
 installer writes them, and a bad template can lock you out of a node),
@@ -62,6 +66,8 @@ which goes through the API, never through templated files.
 | `pve_host_discord_severities` | `[warning, error, unknown]` | Severities sent to Discord |
 | `pve_host_discord_body` | short title + severity | Message body (Proxmox Handlebars, so wrapped in `{% raw %}`). Discord rejects messages over 2000 characters |
 | `pve_host_disable_mail_to_root` | `false` | Turn off the built-in `mail-to-root` target |
+| `pve_host_api_users` | `[]` | API users: `user` (`name@pve`), `token`, `role` (own name, not `PVE*`), `privs`, `acls` (`path`, optional `propagate`, default true) |
+| `pve_host_api_token_dir` | `/root` | Where a new token's secret is written, as `<user>!<token>.token` (mode 0600, JSON, secret under `value`) |
 | `pve_host_backup_job` | `{}` | Backup job: `id`, `schedule`, `storage`, and `options` (vzdump job options by API name) |
 
 The token secret in `pve_host_pbs_storage.password` and the webhook URL in
@@ -128,5 +134,10 @@ either secret have `no_log`.
   type and ID within a namespace.
 - Removing an item from `pve_host_kernel_args` leaves it on the command
   line; edit the file by hand to take it out.
+- A new API token's secret exists only in the `.token` file the role
+  writes. Copy the `value` into the vault on the controller, then delete
+  the file. To replace a token, delete it in the GUI and run the role again.
+  Privileges are compared on every run (the role is set to exactly the
+  list); removed users and ACL paths stay until removed by hand.
 - The `PermitRootLogin` line Proxmox writes into `sshd_config` stays; the
   drop-in wins because Debian includes `sshd_config.d/` first.

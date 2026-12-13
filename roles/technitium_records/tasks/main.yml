@@ -1,0 +1,114 @@
+---
+- name: Check required variables
+  ansible.builtin.assert:
+    that:
+      - technitium_records_password | default('') | length > 0
+      - technitium_records | default([]) | length > 0
+      - technitium_records | selectattr('ip', 'undefined') | list | length == 0
+      - technitium_records_names | unique | length == technitium_records | length
+    fail_msg: >-
+      Set technitium_records_password and a non-empty technitium_records
+      list with an ip each and unique names. See
+      roles/technitium_records/README.md.
+    quiet: true
+  vars:
+    technitium_records_names: >-
+      {{ (technitium_records | selectattr('dns', 'defined') | map(attribute='dns') | list)
+         + (technitium_records | selectattr('dns', 'undefined') | map(attribute='name') | list) }}
+
+- name: Log in
+  ansible.builtin.uri:
+    url: "{{ technitium_records_url }}/api/user/login"
+    method: POST
+    body_format: form-urlencoded
+    body: {user: "{{ technitium_records_user }}", pass: "{{ technitium_records_password }}"}
+  register: technitium_records_login
+  failed_when: technitium_records_login.json.status != 'ok'
+  check_mode: false
+  no_log: true
+
+- name: Read the zone's records
+  ansible.builtin.uri:
+    url: "{{ technitium_records_url }}/api/zones/records/get?domain={{ technitium_records_zone | urlencode }}&zone={{ technitium_records_zone | urlencode }}&listZone=true"
+    headers:
+      Authorization: "Bearer {{ technitium_records_login.json.token }}"
+  register: technitium_records_now
+  failed_when: technitium_records_now.json.status != 'ok'
+  check_mode: false
+
+- name: Work out the changes
+  ansible.builtin.set_fact:
+    technitium_records_plan: >-
+      {%- set zone = technitium_records_zone | lower -%}
+      {%- set wanted = {} -%}
+      {%- for r in technitium_records -%}
+        {%- set _ = wanted.update({((r.dns | default(r.name)) ~ '.' ~ zone) | lower: r.ip}) -%}
+      {%- endfor -%}
+      {%- set have = technitium_records_now.json.response.records | selectattr('type', 'equalto', 'A') | list -%}
+      {%- set have_pairs = have | map(attribute='name') | map('lower') | zip(have | map(attribute='rData') | map(attribute='ipAddress')) | map('join', ' ') | list -%}
+      {%- set plan = {'delete': [], 'add': [], 'unlisted': []} -%}
+      {%- for h in have -%}
+        {%- set n = h.name | lower -%}
+        {%- if n in wanted and wanted[n] != h.rData.ipAddress -%}
+          {%- set _ = plan.delete.append({'domain': n, 'ip': h.rData.ipAddress}) -%}
+        {%- elif n not in wanted -%}
+          {%- set _ = plan.unlisted.append(n ~ ' ' ~ h.rData.ipAddress) -%}
+          {%- if technitium_records_prune | bool -%}
+            {%- set _ = plan.delete.append({'domain': n, 'ip': h.rData.ipAddress}) -%}
+          {%- endif -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {%- for n, ip in wanted.items() -%}
+        {%- if (n ~ ' ' ~ ip) not in have_pairs -%}
+          {%- set _ = plan.add.append({'domain': n, 'ip': ip}) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ plan }}
+
+- name: Show the changes
+  ansible.builtin.debug:
+    msg:
+      delete: "{{ technitium_records_plan.delete | map(attribute='domain') | zip(technitium_records_plan.delete | map(attribute='ip')) | map('join', ' ') | list }}"
+      add: "{{ technitium_records_plan.add | map(attribute='domain') | zip(technitium_records_plan.add | map(attribute='ip')) | map('join', ' ') | list }}"
+      unlisted: "{{ technitium_records_plan.unlisted }}"
+
+# A changed address is a delete plus an add; deleting first never leaves
+# two answers for one name.
+- name: Delete records
+  ansible.builtin.uri:
+    url: "{{ technitium_records_url }}/api/zones/records/delete"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ technitium_records_login.json.token }}"
+    body_format: form-urlencoded
+    body:
+      domain: "{{ item.domain }}"
+      zone: "{{ technitium_records_zone }}"
+      type: A
+      ipAddress: "{{ item.ip }}"
+  register: technitium_records_del
+  failed_when: technitium_records_del.json.status != 'ok'
+  changed_when: true
+  loop: "{{ technitium_records_plan.delete }}"
+  loop_control:
+    label: "{{ item.domain }} {{ item.ip }}"
+
+- name: Add records
+  ansible.builtin.uri:
+    url: "{{ technitium_records_url }}/api/zones/records/add"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ technitium_records_login.json.token }}"
+    body_format: form-urlencoded
+    body:
+      domain: "{{ item.domain }}"
+      zone: "{{ technitium_records_zone }}"
+      type: A
+      ipAddress: "{{ item.ip }}"
+      ttl: "{{ technitium_records_ttl }}"
+  register: technitium_records_add
+  failed_when: technitium_records_add.json.status != 'ok'
+  changed_when: true
+  loop: "{{ technitium_records_plan.add }}"
+  loop_control:
+    label: "{{ item.domain }} {{ item.ip }}"

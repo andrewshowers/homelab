@@ -1,0 +1,288 @@
+---
+- name: Check required variables
+  ansible.builtin.assert:
+    that:
+      - technitium_version | default('') | length > 0
+      - technitium_sha256 | default('') is match('^[0-9a-f]{64}$')
+      - technitium_dotnet_version | default('') | length > 0
+      - technitium_admin_password | default('') | length >= 12
+      - technitium_zones | rejectattr('zone', 'defined') | list | length == 0
+      - technitium_zones | rejectattr('type', 'defined') | list | length == 0
+    fail_msg: >-
+      Set technitium_version, technitium_sha256, technitium_dotnet_version
+      and technitium_admin_password (12+ characters, from the vault), and
+      give every zone a zone and a type. See roles/technitium/README.md.
+    quiet: true
+
+# .NET runtime ----------------------------------------------------------
+
+- name: Fetch Microsoft's signing key
+  ansible.builtin.get_url:
+    url: "{{ technitium_dotnet_key_url }}"
+    dest: /etc/apt/keyrings/microsoft-2025.asc
+    checksum: "sha256:{{ technitium_dotnet_gpg_sha256 }}"
+    mode: "0644"
+
+# Microsoft's repo carries much more than .NET; only its .NET packages may
+# replace or add to Debian's.
+- name: Limit Microsoft's repo to .NET packages
+  ansible.builtin.copy:
+    dest: /etc/apt/preferences.d/microsoft-dotnet
+    content: |
+      # Managed by Ansible (technitium).
+      Package: *
+      Pin: origin packages.microsoft.com
+      Pin-Priority: 1
+
+      Package: aspnetcore-* dotnet-*
+      Pin: origin packages.microsoft.com
+      Pin-Priority: 500
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Add Microsoft's repo
+  ansible.builtin.deb822_repository:
+    name: microsoft-prod
+    types: [deb]
+    uris: "{{ technitium_dotnet_repo }}"
+    suites: ["{{ ansible_facts['distribution_release'] }}"]
+    components: [main]
+    architectures: [amd64]
+    signed_by: /etc/apt/keyrings/microsoft-2025.asc
+    state: present
+  register: technitium_repo
+
+- name: Install the ASP.NET Core runtime
+  ansible.builtin.apt:
+    name: "aspnetcore-runtime-10.0={{ technitium_dotnet_version }}"
+    state: present
+    update_cache: "{{ technitium_repo is changed }}"
+  notify: Restart Technitium
+
+# Technitium ------------------------------------------------------------
+
+- name: Create the service user
+  ansible.builtin.user:
+    name: dns-server
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ technitium_config_dir }}"
+    create_home: false
+
+- name: Create the directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ technitium_app_dir | dirname }}", owner: root, mode: "0755"}
+    - {path: "{{ technitium_app_dir }}", owner: root, mode: "0755"}
+    - {path: "{{ technitium_config_dir }}", owner: dns-server, mode: "0700"}
+    - {path: "{{ technitium_log_dir | dirname }}", owner: root, mode: "0755"}
+    - {path: "{{ technitium_log_dir }}", owner: dns-server, mode: "0750"}
+
+- name: Download the release
+  ansible.builtin.get_url:
+    url: "{{ technitium_url }}"
+    dest: "{{ technitium_app_dir | dirname }}/DnsServerPortable-{{ technitium_version }}.tar.gz"
+    checksum: "sha256:{{ technitium_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Read the installed version
+  ansible.builtin.slurp:
+    path: "{{ technitium_app_dir }}/.ansible-version"
+  register: technitium_installed
+  failed_when: false
+
+# Unpacked over the old release, as upstream's install.sh does.
+- name: Unpack the release
+  ansible.builtin.unarchive:
+    src: "{{ technitium_app_dir | dirname }}/DnsServerPortable-{{ technitium_version }}.tar.gz"
+    dest: "{{ technitium_app_dir }}"
+    remote_src: true
+    owner: root
+    group: root
+  notify: Restart Technitium
+  when: (technitium_installed.content | default('') | b64decode | trim) != technitium_version
+
+- name: Record the installed version
+  ansible.builtin.copy:
+    dest: "{{ technitium_app_dir }}/.ansible-version"
+    content: "{{ technitium_version }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the service
+  ansible.builtin.template:
+    src: dns.service.j2
+    dest: /etc/systemd/system/dns.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Technitium
+
+- name: Enable and start the service
+  ansible.builtin.systemd_service:
+    name: dns
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Apply a pending restart before using the API
+  ansible.builtin.meta: flush_handlers
+
+# API -------------------------------------------------------------------
+# Nothing below can run in check mode on a new host: the service isn't
+# there yet.
+
+- name: Configure through the API
+  when: not ansible_check_mode or technitium_installed.content is defined
+  vars:
+    technitium_api: "http://127.0.0.1:{{ technitium_web_port }}/api"
+  block:
+    - name: Wait for the API
+      ansible.builtin.uri:
+        url: "{{ technitium_api }}/user/session/get"
+      register: technitium_ping
+      until: technitium_ping.status == 200
+      retries: 30
+      delay: 2
+      check_mode: false
+
+    - name: Log in
+      ansible.builtin.uri:
+        url: "{{ technitium_api }}/user/login"
+        method: POST
+        body_format: form-urlencoded
+        body: {user: admin, pass: "{{ technitium_admin_password }}"}
+      register: technitium_login
+      check_mode: false
+      no_log: true
+
+    # A new install has admin/admin; it gets the vault password at once.
+    - name: First run, set the admin password
+      when: technitium_login.json.status != 'ok'
+      block:
+        - name: Log in with the default password
+          ansible.builtin.uri:
+            url: "{{ technitium_api }}/user/login"
+            method: POST
+            body_format: form-urlencoded
+            body: {user: admin, pass: admin}
+          register: technitium_login_default
+          failed_when: technitium_login_default.json.status != 'ok'
+          check_mode: false
+          no_log: true
+
+        - name: Change the admin password
+          ansible.builtin.uri:
+            url: "{{ technitium_api }}/user/changePassword"
+            method: POST
+            headers:
+              Authorization: "Bearer {{ technitium_login_default.json.token }}"
+            body_format: form-urlencoded
+            body: {pass: admin, newPass: "{{ technitium_admin_password }}"}
+          register: technitium_pw
+          failed_when: technitium_pw.json.status != 'ok'
+          changed_when: true
+          no_log: true
+
+    - name: Note the session token
+      ansible.builtin.set_fact:
+        technitium_token: >-
+          {{ technitium_login.json.token if technitium_login.json.status == 'ok'
+             else technitium_login_default.json.token }}
+      no_log: true
+
+    - name: Read the settings
+      ansible.builtin.uri:
+        url: "{{ technitium_api }}/settings/get"
+        headers:
+          Authorization: "Bearer {{ technitium_token }}"
+      register: technitium_settings_now
+      failed_when: technitium_settings_now.json.status != 'ok'
+      check_mode: false
+
+    # A list of rows (like qpmPrefixLimitsIPv4) compares row by row and is
+    # sent as every row's values joined with "|", in the order written. A
+    # plain list compares as a list and is sent comma-separated. Anything
+    # else compares as a lower-case string, so true/True match.
+    - name: Work out the settings to change
+      ansible.builtin.set_fact:
+        technitium_settings_diff: >-
+          {%- set now = technitium_settings_now.json.response -%}
+          {%- set out = {} -%}
+          {%- for k, v in technitium_settings.items() -%}
+            {%- set cur = now.get(k) -%}
+            {%- if v is sequence and v is not string and v | length > 0 and v[0] is mapping -%}
+              {%- set want_rows = v | map('dictsort') | map('string') | list -%}
+              {%- set cur_rows = cur | default([], true) | map('dictsort') | map('string') | list -%}
+              {%- if want_rows != cur_rows -%}
+                {%- set rows = [] -%}
+                {%- for r in v -%}{%- set _ = rows.append(r.values() | map('string') | join('|')) -%}{%- endfor -%}
+                {%- set _ = out.update({k: rows | join('|')}) -%}
+              {%- endif -%}
+            {%- elif v is sequence and v is not string -%}
+              {%- if (cur | default([], true) | map('string') | list) != (v | map('string') | list) -%}
+                {%- set _ = out.update({k: v | join(',')}) -%}
+              {%- endif -%}
+            {%- elif (cur | string | lower) != (v | string | lower) -%}
+              {%- set _ = out.update({k: v | string}) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ out }}
+
+    - name: Show the settings to change
+      ansible.builtin.debug:
+        var: technitium_settings_diff
+      when: technitium_settings_diff | length > 0
+
+    - name: Change the settings
+      ansible.builtin.uri:
+        url: "{{ technitium_api }}/settings/set"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ technitium_token }}"
+        body_format: form-urlencoded
+        body: "{{ technitium_settings_diff }}"
+      register: technitium_set
+      failed_when: technitium_set.json.status != 'ok'
+      changed_when: true
+      when: technitium_settings_diff | length > 0
+
+    - name: Read the zones
+      ansible.builtin.uri:
+        url: "{{ technitium_api }}/zones/list"
+        headers:
+          Authorization: "Bearer {{ technitium_token }}"
+      register: technitium_zones_now
+      failed_when: technitium_zones_now.json.status != 'ok'
+      check_mode: false
+
+    - name: Create the missing zones
+      ansible.builtin.uri:
+        url: "{{ technitium_api }}/zones/create"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ technitium_token }}"
+        body_format: form-urlencoded
+        body: >-
+          {{ {'zone': item.zone, 'type': item.type}
+             | combine({'initializeForwarder': 'true',
+                        'forwarder': item.forwarder | default(''),
+                        'protocol': item.protocol | default('Udp'),
+                        'dnssecValidation': item.dnssec_validation | default(false) | string | lower}
+                       if item.type == 'Forwarder' else {}) }}
+      register: technitium_zone_create
+      failed_when: technitium_zone_create.json.status != 'ok'
+      changed_when: true
+      loop: "{{ technitium_zones }}"
+      loop_control:
+        label: "{{ item.zone }} ({{ item.type }})"
+      when: item.zone not in (technitium_zones_now.json.response.zones | map(attribute='name') | list)

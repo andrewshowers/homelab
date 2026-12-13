@@ -60,6 +60,11 @@ all:
       hosts:
         homepage:
           ansible_host: 192.0.2.20
+    # Technitium DNS Server (roles technitium, technitium_records).
+    technitium:
+      hosts:
+        dns1:
+          ansible_host: 192.0.2.54
     # AdGuard Home; adguard_rewrites only uses its API, from the controller.
     dns:
       hosts:
