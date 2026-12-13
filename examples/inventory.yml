@@ -32,6 +32,12 @@ all:
       hosts:
         pve:
           ansible_host: 192.0.2.2
+    # Proxmox VE 9 nodes for the pve_host role. A node joins once it runs
+    # PVE 9; it can be in pve_nodes too.
+    pve_managed:
+      hosts:
+        pve2:
+          ansible_host: 192.0.2.3
     # The backup server, for pbs_stale_check only.
     pbs_servers:
       hosts:

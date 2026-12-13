@@ -1,0 +1,251 @@
+---
+- name: Check the host and variables
+  ansible.builtin.assert:
+    that:
+      - ansible_distribution == 'Debian'
+      - ansible_distribution_release == pve_host_debian_release
+      - pve_host_zfs_arc_max | int >= 0
+      - (pve_host_next_id_lower | int == 0) == (pve_host_next_id_upper | int == 0)
+      - pve_host_next_id_lower | int <= pve_host_next_id_upper | int
+      - pve_host_kernel_args | select('match', '.*\s') | list | length == 0
+    fail_msg: >-
+      This role is for Proxmox VE on Debian {{ pve_host_debian_release }}
+      (found {{ ansible_distribution }} {{ ansible_distribution_release }}),
+      or a variable is off. See roles/pve_host/README.md.
+    quiet: true
+
+- name: Check that this is a Proxmox VE node
+  ansible.builtin.stat:
+    path: /usr/bin/pveversion
+  register: pve_host_pveversion
+
+- name: Stop if Proxmox VE is missing
+  ansible.builtin.assert:
+    that: pve_host_pveversion.stat.exists
+    fail_msg: pveversion not found; this role is for Proxmox VE nodes.
+    quiet: true
+
+# Repos ---------------------------------------------------------------
+
+- name: Read the enterprise repo files
+  ansible.builtin.slurp:
+    path: "/etc/apt/sources.list.d/{{ item }}"
+  loop: [pve-enterprise.sources, ceph.sources]
+  register: pve_host_repo_files
+  failed_when: false
+  when: pve_host_no_subscription
+
+# Only files that point at the enterprise server: a ceph.sources already
+# switched to no-subscription stays enabled.
+- name: Turn off the enterprise repos
+  ansible.builtin.lineinfile:
+    path: "/etc/apt/sources.list.d/{{ item.item }}"
+    regexp: '^Enabled:'
+    line: "Enabled: no"
+    insertafter: '^Types:'
+  notify: Update the package lists
+  loop: "{{ pve_host_repo_files.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - pve_host_no_subscription
+    - item.content is defined
+    - "'enterprise.proxmox.com' in (item.content | b64decode)"
+
+- name: Add the pve-no-subscription repo
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/proxmox.sources
+    content: |
+      # Managed by Ansible (pve_host).
+      Types: deb
+      URIs: http://download.proxmox.com/debian/pve
+      Suites: {{ pve_host_debian_release }}
+      Components: pve-no-subscription
+      Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Update the package lists
+  when: pve_host_no_subscription
+
+# The upgrade and package installs below need the new lists.
+- name: Update the package lists before installing
+  ansible.builtin.meta: flush_handlers
+
+# Proxmox asks for full-upgrade (dist), never plain upgrade.
+- name: Upgrade all packages
+  ansible.builtin.apt:
+    upgrade: dist
+    update_cache: true
+  when: pve_host_upgrade | bool
+
+- name: Install packages
+  ansible.builtin.apt:
+    name: "{{ pve_host_packages }}"
+    state: present
+  when: pve_host_packages | length > 0
+
+# ZFS ARC -------------------------------------------------------------
+
+- name: Set the ZFS ARC ceiling at boot
+  ansible.builtin.lineinfile:
+    path: /etc/modprobe.d/zfs.conf
+    regexp: '^options zfs zfs_arc_max='
+    line: "options zfs zfs_arc_max={{ pve_host_zfs_arc_max }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Update initramfs
+  when: pve_host_zfs_arc_max | int > 0
+
+- name: Read the live ZFS ARC ceiling
+  ansible.builtin.slurp:
+    path: /sys/module/zfs/parameters/zfs_arc_max
+  register: pve_host_arc_live
+  when: pve_host_zfs_arc_max | int > 0
+
+- name: Set the ZFS ARC ceiling now
+  ansible.builtin.shell:
+    cmd: echo {{ pve_host_zfs_arc_max | int }} > /sys/module/zfs/parameters/zfs_arc_max
+  changed_when: true
+  when:
+    - pve_host_zfs_arc_max | int > 0
+    - (pve_host_arc_live.content | b64decode | trim | int) != (pve_host_zfs_arc_max | int)
+
+# Lid -----------------------------------------------------------------
+
+- name: Ignore the lid switch
+  when: pve_host_ignore_lid | bool
+  block:
+    - name: Create the logind drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/logind.conf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Ignore lid close on battery, on power and docked
+      ansible.builtin.copy:
+        dest: /etc/systemd/logind.conf.d/lid.conf
+        content: |
+          # Managed by Ansible (pve_host).
+          [Login]
+          HandleLidSwitch=ignore
+          HandleLidSwitchExternalPower=ignore
+          HandleLidSwitchDocked=ignore
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart logind
+
+# Kernel command line ---------------------------------------------------
+# systemd-boot reads /etc/kernel/cmdline; GRUB (used when Secure Boot is
+# on) reads GRUB_CMDLINE_LINUX_DEFAULT. proxmox-boot-tool lists systemd-boot
+# ESPs as "uefi".
+
+- name: Find the boot loader
+  when: pve_host_kernel_args | length > 0
+  block:
+    - name: Read the proxmox-boot-tool status
+      ansible.builtin.command: proxmox-boot-tool status
+      register: pve_host_boot_status
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Note the boot loader
+      ansible.builtin.set_fact:
+        pve_host_boot_tool_managed: "{{ pve_host_boot_status.rc == 0 and 'configured with:' in pve_host_boot_status.stdout }}"
+        pve_host_systemd_boot: "{{ pve_host_boot_status.rc == 0 and 'configured with: uefi' in pve_host_boot_status.stdout }}"
+
+    - name: Read the current command line
+      ansible.builtin.slurp:
+        path: "{{ '/etc/kernel/cmdline' if pve_host_systemd_boot else '/etc/default/grub' }}"
+      register: pve_host_cmdline_file
+
+    - name: Work out the new command line
+      ansible.builtin.set_fact:
+        pve_host_cmdline_current: >-
+          {{ (pve_host_cmdline_file.content | b64decode | trim)
+             if pve_host_systemd_boot else
+             (pve_host_cmdline_file.content | b64decode
+              | regex_findall('(?m)^GRUB_CMDLINE_LINUX_DEFAULT="(.*)"$')
+              | first | default('')) }}
+
+    - name: Merge in the wanted arguments
+      ansible.builtin.set_fact:
+        pve_host_cmdline_new: >-
+          {%- set keys = pve_host_kernel_args | map('regex_replace', '=.*$', '') | list -%}
+          {%- set out = [] -%}
+          {%- for arg in (pve_host_cmdline_current | default('')).split() -%}
+            {%- set key = arg | regex_replace('=.*$', '') -%}
+            {%- set wanted = pve_host_kernel_args[keys.index(key)] if key in keys else arg -%}
+            {%- if wanted not in out -%}{%- set _ = out.append(wanted) -%}{%- endif -%}
+          {%- endfor -%}
+          {%- for arg in pve_host_kernel_args -%}
+            {%- if arg not in out -%}{%- set _ = out.append(arg) -%}{%- endif -%}
+          {%- endfor -%}
+          {{ out | join(' ') }}
+
+- name: Write the systemd-boot command line
+  ansible.builtin.copy:
+    dest: /etc/kernel/cmdline
+    content: "{{ pve_host_cmdline_new }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Refresh boot config
+  when:
+    - pve_host_kernel_args | length > 0
+    - pve_host_systemd_boot
+
+- name: Write the GRUB command line
+  ansible.builtin.lineinfile:
+    path: /etc/default/grub
+    regexp: '^GRUB_CMDLINE_LINUX_DEFAULT='
+    line: 'GRUB_CMDLINE_LINUX_DEFAULT="{{ pve_host_cmdline_new }}"'
+  notify: Refresh boot config
+  when:
+    - pve_host_kernel_args | length > 0
+    - not pve_host_systemd_boot
+
+# Datacenter options (pmxcfs, through the API) ---------------------------
+
+- name: Read the datacenter options
+  ansible.builtin.command: pvesh get /cluster/options --output-format json
+  register: pve_host_cluster_options
+  changed_when: false
+  check_mode: false
+  when: pve_host_next_id_lower | int > 0
+
+- name: Set the next free VMID range
+  ansible.builtin.command: >-
+    pvesh set /cluster/options
+    --next-id lower={{ pve_host_next_id_lower | int }},upper={{ pve_host_next_id_upper | int }}
+  changed_when: true
+  vars:
+    pve_host_next_id_now: "{{ (pve_host_cluster_options.stdout | from_json).get('next-id', {}) }}"
+  when:
+    - pve_host_next_id_lower | int > 0
+    - (pve_host_next_id_now.lower | default(0) | int) != (pve_host_next_id_lower | int)
+      or (pve_host_next_id_now.upper | default(0) | int) != (pve_host_next_id_upper | int)
+
+# sshd ----------------------------------------------------------------
+# Debian's sshd_config includes sshd_config.d/ first, and the first value
+# sshd reads wins, so this overrides the PermitRootLogin line Proxmox
+# writes into the main file.
+
+- name: Set PermitRootLogin
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/10-permit-root-login.conf
+    content: |
+      # Managed by Ansible (pve_host).
+      PermitRootLogin {{ pve_host_permit_root_login }}
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload sshd
+  when: pve_host_permit_root_login | length > 0

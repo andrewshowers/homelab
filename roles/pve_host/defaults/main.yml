@@ -1,0 +1,44 @@
+---
+# Every setting is off or empty by default: the role changes only what the
+# inventory asks for.
+
+# Debian release the role is written for. The role stops if the host runs
+# another one: older Proxmox VE releases use one-line .list repo files, not
+# the deb822 .sources files this role edits.
+pve_host_debian_release: trixie
+
+# Repos: turn off every enterprise repo (pve-enterprise.sources, the Ceph
+# enterprise repo in ceph.sources) and add pve-no-subscription.
+pve_host_no_subscription: false
+
+# apt full-upgrade. Off by default so routine runs don't upgrade a
+# hypervisor; pass -e pve_host_upgrade=true for an upgrade run.
+pve_host_upgrade: false
+
+# Extra packages to install.
+#   - vim
+#   - htop
+pve_host_packages: []
+
+# ZFS ARC ceiling in bytes, in /etc/modprobe.d/zfs.conf and live.
+# 0 leaves it alone. 4 GiB: 4294967296.
+pve_host_zfs_arc_max: 0
+
+# Laptop: keep running with the lid closed (logind drop-in).
+pve_host_ignore_lid: false
+
+# Kernel arguments to add to the boot command line, as key=value or bare
+# words. An existing argument with the same key is replaced, so the list can
+# change a value without leaving the old one behind. Removing an item from
+# the list leaves its argument in place.
+#   - consoleblank=60
+pve_host_kernel_args: []
+
+# Next free VMID range for new guests (Datacenter > Options > Next Free
+# VMID Range). 0 leaves it alone.
+pve_host_next_id_lower: 0
+pve_host_next_id_upper: 0
+
+# PermitRootLogin in an sshd drop-in, for example prohibit-password once key
+# login works from every device. Empty leaves sshd alone.
+pve_host_permit_root_login: ""

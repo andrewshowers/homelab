@@ -1,0 +1,7 @@
+# Host settings on Proxmox VE 9 nodes (role pve_host). Only the pve_managed
+# group: nodes on older releases stay out of it until they're upgraded.
+# First run: --check --diff, then -e pve_host_upgrade=true for the upgrade.
+- name: Configure Proxmox VE hosts
+  hosts: pve_managed
+  roles:
+    - pve_host

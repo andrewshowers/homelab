@@ -1,0 +1,25 @@
+---
+- name: Update the package lists
+  ansible.builtin.apt:
+    update_cache: true
+
+# The initramfs carries the ZFS module options; proxmox-boot-tool's hook
+# copies the new images to the ESPs it manages.
+- name: Update initramfs
+  ansible.builtin.command: update-initramfs -u -k all
+  changed_when: true
+
+- name: Restart logind
+  ansible.builtin.systemd_service:
+    name: systemd-logind
+    state: restarted
+
+# proxmox-boot-tool refresh also runs update-grub for GRUB ESPs.
+- name: Refresh boot config
+  ansible.builtin.command: "{{ 'proxmox-boot-tool refresh' if pve_host_boot_tool_managed else 'update-grub' }}"
+  changed_when: true
+
+- name: Reload sshd
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: reloaded
