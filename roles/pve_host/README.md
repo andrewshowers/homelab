@@ -96,9 +96,10 @@ that uses it has `no_log`. To change it later, use the GUI or `pvesh set`.
 - After a run that changed the ARC or the kernel arguments, reboot and
   check `/sys/module/zfs/parameters/zfs_arc_max` and `/proc/cmdline`.
 - The PBS encryption key is in `/etc/pve/priv/storage/<id>.enc` after the
-  first run. Without it the backups can't be read: save a copy (the GUI
-  shows it under Datacenter > Storage > Edit > Encryption) and test a
-  restore with that copy.
+  first run. Without it the backups can't be read: save a copy and test a
+  restore with that copy. The GUI only offers a download when it creates
+  the key itself, so copy the file from the node's shell (or print it
+  with `proxmox-backup-client key paperkey <file> --output-format text`).
 - Several nodes writing to one datastore: give each its own namespace and
   token, and keep guest IDs unique across nodes. PBS groups backups by
   type and ID within a namespace.
