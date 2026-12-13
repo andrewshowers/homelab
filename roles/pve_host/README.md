@@ -107,8 +107,17 @@ either secret have `no_log`.
 
 ## Notes
 
-- After a run that changed the ARC or the kernel arguments, reboot and
-  check `/sys/module/zfs/parameters/zfs_arc_max` and `/proc/cmdline`.
+- After a run that changed the ARC or the kernel arguments, or an upgrade
+  that installed a new kernel, reboot and check
+  `/sys/module/zfs/parameters/zfs_arc_max` and `/proc/cmdline`.
+- Tested on a GRUB node (Secure Boot on). The systemd-boot path
+  (`/etc/kernel/cmdline`) follows the Proxmox docs but hasn't run on a
+  real node yet: check its first run with `--check --diff`.
+- The PBS token secret and the webhook id/token are passed to `pvesh` as
+  arguments, so for the second the call runs they are visible in the
+  node's process list. `no_log` keeps them out of Ansible's output only.
+- Removing a key from `pve_host_backup_job.options` or the storage fields
+  leaves the old value on the node; the role only sets what is listed.
 - The PBS encryption key is in `/etc/pve/priv/storage/<id>.enc` after the
   first run. Without it the backups can't be read: save a copy and test a
   restore with that copy. The GUI only offers a download when it creates
