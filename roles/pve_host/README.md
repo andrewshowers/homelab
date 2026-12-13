@@ -20,6 +20,11 @@ until its variable is set, so one role fits a laptop node and a server.
 - **Next free VMID range** (Datacenter > Options), through `pvesh`, so
   separate nodes backing up to one PBS don't reuse guest IDs.
 - **PermitRootLogin** in an sshd drop-in, checked with `sshd -t`.
+- **Proxmox Backup Server storage**, through `pvesh`: created once with an
+  encryption key generated on the node, then kept in line (server,
+  datastore, namespace, user, fingerprint). Prune runs on the PBS side.
+- **A backup job** (Datacenter > Backup), through `pvesh`, compared on
+  every run.
 
 Out of scope on purpose: `/etc/network/interfaces` and `/etc/hosts` (the
 installer writes them, and a bad template can lock you out of a node),
@@ -46,8 +51,12 @@ which goes through the API, never through templated files.
 | `pve_host_next_id_lower` | `0` | Lowest VMID offered for new guests; `0` leaves the range alone |
 | `pve_host_next_id_upper` | `0` | Highest VMID offered; set both or neither |
 | `pve_host_permit_root_login` | `""` | `PermitRootLogin` value; empty leaves sshd alone |
+| `pve_host_pbs_storage` | `{}` | PBS storage: `id`, `server`, `datastore`, `namespace`, `username` (an API token, `user@realm!token`), `fingerprint`, `password` (the token secret) |
+| `pve_host_backup_job` | `{}` | Backup job: `id`, `schedule`, `storage`, and `options` (vzdump job options by API name) |
 
-No vault variables.
+The token secret in `pve_host_pbs_storage.password` should come from a
+vault variable. It is only used when the storage is created, and the task
+that uses it has `no_log`. To change it later, use the GUI or `pvesh set`.
 
 ## Example
 
@@ -63,12 +72,36 @@ No vault variables.
         pve_host_kernel_args: [consoleblank=60]
         pve_host_next_id_lower: 200
         pve_host_next_id_upper: 299
+        pve_host_pbs_storage:
+          id: pbs-node2
+          server: 192.0.2.11          # an address, so backups don't need DNS
+          datastore: store1
+          namespace: node2
+          username: "node2@pbs!node2"
+          fingerprint: "aa:bb:...:ff"
+          password: "{{ vault_pbs_node2_token_secret }}"
+        pve_host_backup_job:
+          id: backup-all
+          schedule: "01:30"
+          storage: pbs-node2
+          options:
+            all: 1
+            mode: snapshot
+            pbs-change-detection-mode: metadata
+            repeat-missed: 1
 ```
 
 ## Notes
 
 - After a run that changed the ARC or the kernel arguments, reboot and
   check `/sys/module/zfs/parameters/zfs_arc_max` and `/proc/cmdline`.
+- The PBS encryption key is in `/etc/pve/priv/storage/<id>.enc` after the
+  first run. Without it the backups can't be read: save a copy (the GUI
+  shows it under Datacenter > Storage > Edit > Encryption) and test a
+  restore with that copy.
+- Several nodes writing to one datastore: give each its own namespace and
+  token, and keep guest IDs unique across nodes. PBS groups backups by
+  type and ID within a namespace.
 - Removing an item from `pve_host_kernel_args` leaves it on the command
   line; edit the file by hand to take it out.
 - The `PermitRootLogin` line Proxmox writes into `sshd_config` stays; the

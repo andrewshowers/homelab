@@ -232,6 +232,111 @@
     - (pve_host_next_id_now.lower | default(0) | int) != (pve_host_next_id_lower | int)
       or (pve_host_next_id_now.upper | default(0) | int) != (pve_host_next_id_upper | int)
 
+# PBS storage (pmxcfs, through the API) ---------------------------------
+
+- name: PBS storage
+  when: pve_host_pbs_storage | length > 0
+  vars:
+    pve_host_pbs_fields: [server, datastore, namespace, username, fingerprint]
+  block:
+    - name: Check the PBS storage settings
+      ansible.builtin.assert:
+        that:
+          - pve_host_pbs_storage.id is defined
+          - pve_host_pbs_storage.password is defined
+          - pve_host_pbs_fields | difference(pve_host_pbs_storage.keys()) | length == 0
+        fail_msg: >-
+          pve_host_pbs_storage needs id, password, and {{ pve_host_pbs_fields | join(', ') }}.
+          See roles/pve_host/README.md.
+        quiet: true
+
+    - name: Read the storage list
+      ansible.builtin.command: pvesh get /storage --output-format json
+      register: pve_host_storage_list
+      changed_when: false
+      check_mode: false
+
+    - name: Note the existing PBS storage
+      ansible.builtin.set_fact:
+        pve_host_pbs_current: >-
+          {{ pve_host_storage_list.stdout | from_json
+             | selectattr('storage', 'equalto', pve_host_pbs_storage.id) | first | default({}) }}
+
+    # autogen writes a new key without a passphrase to
+    # /etc/pve/priv/storage/<id>.enc. Only on creation: a new key later
+    # would make older backups need the old one.
+    - name: Add the PBS storage with a new encryption key
+      ansible.builtin.command:
+        argv: >-
+          {{ ['pvesh', 'create', '/storage',
+              '--storage', pve_host_pbs_storage.id, '--type', 'pbs',
+              '--content', 'backup', '--prune-backups', 'keep-all=1',
+              '--encryption-key', 'autogen',
+              '--password', pve_host_pbs_storage.password]
+             + (pve_host_pbs_fields | map('regex_replace', '^', '--') | zip(pve_host_pbs_fields | map('extract', pve_host_pbs_storage)) | flatten) }}
+      changed_when: true
+      no_log: true
+      when: pve_host_pbs_current | length == 0
+
+    - name: Update the PBS storage settings
+      ansible.builtin.command:
+        argv: >-
+          {{ ['pvesh', 'set', '/storage/' ~ pve_host_pbs_storage.id]
+             + (pve_host_pbs_fields | map('regex_replace', '^', '--') | zip(pve_host_pbs_fields | map('extract', pve_host_pbs_storage)) | flatten) }}
+      changed_when: true
+      when:
+        - pve_host_pbs_current | length > 0
+        - pve_host_pbs_drift | default('', true) | trim | length > 0
+      vars:
+        # Fields that differ; a field the API leaves out counts as empty.
+        pve_host_pbs_drift: >-
+          {% for f in pve_host_pbs_fields %}{% if (pve_host_pbs_current[f] | default('') | string)
+          != (pve_host_pbs_storage[f] | string) %}{{ f }} {% endif %}{% endfor %}
+
+# Backup job (pmxcfs, through the API) ----------------------------------
+
+- name: Backup job
+  when: pve_host_backup_job | length > 0
+  vars:
+    pve_host_backup_wanted: >-
+      {{ (pve_host_backup_job.options | default({}))
+         | combine({'schedule': pve_host_backup_job.schedule, 'storage': pve_host_backup_job.storage}) }}
+    pve_host_backup_args: >-
+      {{ pve_host_backup_wanted | dict2items
+         | map(attribute='key') | map('regex_replace', '^', '--')
+         | zip(pve_host_backup_wanted | dict2items | map(attribute='value') | map('string'))
+         | flatten }}
+  block:
+    - name: Read the backup jobs
+      ansible.builtin.command: pvesh get /cluster/backup --output-format json
+      register: pve_host_backup_list
+      changed_when: false
+      check_mode: false
+
+    - name: Note the existing backup job
+      ansible.builtin.set_fact:
+        pve_host_backup_current: >-
+          {{ pve_host_backup_list.stdout | from_json
+             | selectattr('id', 'equalto', pve_host_backup_job.id) | first | default({}) }}
+
+    - name: Create the backup job
+      ansible.builtin.command:
+        argv: "{{ ['pvesh', 'create', '/cluster/backup', '--id', pve_host_backup_job.id] + pve_host_backup_args }}"
+      changed_when: true
+      when: pve_host_backup_current | length == 0
+
+    - name: Update the backup job
+      ansible.builtin.command:
+        argv: "{{ ['pvesh', 'set', '/cluster/backup/' ~ pve_host_backup_job.id] + pve_host_backup_args }}"
+      changed_when: true
+      when:
+        - pve_host_backup_current | length > 0
+        - pve_host_backup_drift | default('', true) | trim | length > 0
+      vars:
+        pve_host_backup_drift: >-
+          {% for k, v in pve_host_backup_wanted.items() %}{% if (pve_host_backup_current[k] | default('') | string)
+          != (v | string) %}{{ k }} {% endif %}{% endfor %}
+
 # sshd ----------------------------------------------------------------
 # Debian's sshd_config includes sshd_config.d/ first, and the first value
 # sshd reads wins, so this overrides the PermitRootLogin line Proxmox

@@ -42,3 +42,29 @@ pve_host_next_id_upper: 0
 # PermitRootLogin in an sshd drop-in, for example prohibit-password once key
 # login works from every device. Empty leaves sshd alone.
 pve_host_permit_root_login: ""
+
+# A Proxmox Backup Server storage, added through the API. Empty skips it.
+# Created once with an encryption key generated on the node
+# (/etc/pve/priv/storage/<id>.enc): copy that key somewhere safe before the
+# first backup. Later runs keep server, datastore, namespace, username and
+# fingerprint in line; the password (token secret) is only set at creation.
+# Prune on the PBS side: the storage is created with keep-all=1.
+#   id: pbs-node2
+#   server: 192.0.2.11
+#   datastore: store1
+#   namespace: node2
+#   username: "node2@pbs!node2"
+#   fingerprint: "aa:bb:..."
+#   password: "{{ vault_pbs_token_secret }}"
+pve_host_pbs_storage: {}
+
+# A backup job (Datacenter > Backup), through the API. Empty skips it.
+# options are vzdump job options as the API names them; they and the
+# schedule and storage are compared on every run.
+#   id: backup-all
+#   schedule: "01:30"
+#   storage: pbs-node2
+#   options:
+#     all: 1
+#     mode: snapshot
+pve_host_backup_job: {}
