@@ -234,3 +234,92 @@
   become: true
   become_user: "{{ devbox_user }}"
   when: devbox_denylist_src | length > 0
+
+# --- Rex ------------------------------------------------------------------------
+# The same setup as Rex's install.sh: signed repository, a pin so Debian's
+# unrelated `rex` (a Perl framework) is never installed in its place, the
+# package without recommends, then a personal server for devbox_user.
+
+- name: Rex
+  when: devbox_install_rex | bool
+  block:
+    - name: Fetch the Rex signing key
+      ansible.builtin.get_url:
+        url: https://pkgs.superlogical.com/rex/keys/rex-archive-keyring.gpg
+        dest: /usr/share/keyrings/rex-archive-keyring.gpg
+        mode: "0644"
+
+    - name: Add the Rex repository
+      ansible.builtin.deb822_repository:
+        name: rex
+        types: [deb]
+        uris: https://pkgs.superlogical.com/rex/apt
+        suites: ["{{ devbox_rex_channel }}"]
+        components: [main]
+        architectures: [amd64]
+        signed_by: /usr/share/keyrings/rex-archive-keyring.gpg
+        state: present
+
+    # The second record keeps unattended-upgrades from ever swapping in
+    # Debian's rex (see Rex's install.sh for the full reasoning).
+    - name: Pin rex to the Rex repository
+      ansible.builtin.copy:
+        dest: /etc/apt/preferences.d/rex
+        content: |
+          Package: rex
+          Pin: origin pkgs.superlogical.com
+          Pin-Priority: 1001
+
+          Package: rex
+          Pin: release *
+          Pin-Priority: -1
+        mode: "0644"
+
+    - name: Install Rex
+      ansible.builtin.apt:
+        name: rex
+        state: present
+        install_recommends: false
+        update_cache: true
+
+    # Starts the user's systemd manager at boot, so the socket-activated
+    # server is there without a login.
+    - name: Keep the user's services running without a login
+      ansible.builtin.command:
+        cmd: loginctl enable-linger {{ devbox_user }}
+        creates: /var/lib/systemd/linger/{{ devbox_user }}
+
+    - name: Read the user's ID
+      ansible.builtin.command: id -u {{ devbox_user }}
+      register: devbox_uid
+      changed_when: false
+      check_mode: false
+
+    - name: Check whether the Rex server is installed
+      ansible.builtin.command: systemctl --user is-enabled rex.socket
+      register: devbox_rex_socket
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      become: true
+      become_user: "{{ devbox_user }}"
+      environment:
+        XDG_RUNTIME_DIR: /run/user/{{ devbox_uid.stdout }}
+
+    - name: Install the Rex server for the user
+      ansible.builtin.command: rex server install
+      when: devbox_rex_socket.stdout != 'enabled'
+      become: true
+      become_user: "{{ devbox_user }}"
+      environment:
+        XDG_RUNTIME_DIR: /run/user/{{ devbox_uid.stdout }}
+
+    - name: Install Rex's skill for Claude Code
+      ansible.builtin.command:
+        cmd: rex skill setup
+        creates: /home/{{ devbox_user }}/.claude/skills/rex/SKILL.md
+      when: devbox_rex_skill | bool
+      become: true
+      become_user: "{{ devbox_user }}"
+      environment:
+        XDG_RUNTIME_DIR: /run/user/{{ devbox_uid.stdout }}

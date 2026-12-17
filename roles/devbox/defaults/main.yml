@@ -44,3 +44,12 @@ devbox_denylist_dest: "/home/{{ devbox_user }}/.config/homelab-private"
 # Global git identity for devbox_user. Empty leaves it unset.
 devbox_git_name: ""
 devbox_git_email: ""
+
+# Rex (superlogical.com/rex): terminal sessions that outlive the app, reached
+# from the Mac and iPhone apps over SSH. A personal server for devbox_user,
+# socket-activated, started at boot (lingering). Nothing listens on the
+# network; SSH decides who gets in.
+devbox_install_rex: true
+devbox_rex_channel: stable
+# Install Rex's agent skill for Claude Code (~/.claude/skills/rex).
+devbox_rex_skill: true
