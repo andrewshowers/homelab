@@ -22,7 +22,7 @@ Tested on Debian 13 (genericcloud image).
 | --- | --- | --- |
 | `devbox_user` | `andrew` | The user agents run as. Must exist |
 | `devbox_packages` | see `defaults/main.yml` | Base packages |
-| `devbox_node_major` | `26` | NodeSource major version |
+| `devbox_node_major` | `26` | NodeSource major version. nodejs is kept at the newest release of it, so changing this moves Node up or down |
 | `devbox_hugo_version` / `devbox_hugo_sha256` | `0.172.3` / its checksum | Hugo extended `.deb` from the GitHub release |
 | `devbox_playwright_version` | `1.66.0` | Version whose `install-deps chromium` installs the system libraries, once per version |
 | `devbox_install_claude_code` | `true` | Install Claude Code for `devbox_user` |

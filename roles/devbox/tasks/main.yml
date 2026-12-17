@@ -73,10 +73,14 @@
       Pin-Priority: 1001
     mode: "0644"
 
+# latest, not present: with the pin above (priority over 1000) a change of
+# devbox_node_major moves nodejs to that major, down as well as up. It also
+# takes the newest release of the major on each run.
 - name: Install Node.js
   ansible.builtin.apt:
     name: nodejs
-    state: present
+    state: latest
+    allow_downgrade: true
     update_cache: true
 
 # --- Hugo -------------------------------------------------------------------
@@ -89,12 +93,28 @@
     mode: "0644"
   register: devbox_hugo_deb
 
-# In check mode a new download doesn't happen, so there's no file to read.
+# apt won't install an older .deb over a newer one, so a pin to an older
+# version first removes whatever other version is there.
+- name: Read installed packages
+  ansible.builtin.package_facts:
+    manager: apt
+
+- name: Remove a different Hugo version
+  ansible.builtin.apt:
+    name: hugo
+    state: absent
+  when:
+    - "'hugo' in ansible_facts.packages"
+    - ansible_facts.packages['hugo'][0].version != devbox_hugo_version
+  register: devbox_hugo_removed
+
+# In check mode a new download or a removal doesn't really happen, so
+# the install has no file to read or still sees the other version.
 - name: Install Hugo extended
   ansible.builtin.apt:
     deb: "/var/cache/apt/archives/hugo_extended_{{ devbox_hugo_version }}_linux-amd64.deb"
     state: present
-  when: not (ansible_check_mode and devbox_hugo_deb is changed)
+  when: not (ansible_check_mode and (devbox_hugo_deb is changed or devbox_hugo_removed is changed))
 
 # --- Docker -----------------------------------------------------------------
 # The docker role installs the engine (playbook); this adds the user.
