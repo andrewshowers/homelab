@@ -1,0 +1,26 @@
+---
+# Base config for the dev VM (group `dev_vms`): baseline plus the QEMU guest
+# agent, which Debian's genericcloud image doesn't ship. Proxmox needs the
+# agent for the VM's IP, clean shutdowns and consistent backups.
+# Connects as a sudo user (ansible_user/ansible_become in group_vars).
+- name: Configure the dev VM
+  hosts: dev_vms
+  become: true
+  roles:
+    - baseline
+  tasks:
+    - name: Install the QEMU guest agent
+      ansible.builtin.apt:
+        name: qemu-guest-agent
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    # The unit is static (udev starts it when the virtio port appears), so
+    # it is started here, not enabled. In check mode the package isn't
+    # really installed yet, so the unit can't be found.
+    - name: Start the QEMU guest agent
+      ansible.builtin.systemd_service:
+        name: qemu-guest-agent
+        state: started
+      ignore_errors: "{{ ansible_check_mode }}"
