@@ -20,6 +20,11 @@ until its variable is set, so one role fits a laptop node and a server.
 - **Next free VMID range** (Datacenter > Options), through `pvesh`, so
   separate nodes backing up to one PBS don't reuse guest IDs.
 - **PermitRootLogin** in an sshd drop-in, checked with `sshd -t`.
+- **VLAN-aware bridges**: a read-only check. The role stops if a listed
+  bridge isn't VLAN-aware; it never writes `/etc/network/interfaces`.
+- **Disk images** for VMs created with `import-from` (role `pve_vm`):
+  downloaded into the `local` storage's import directory and checked
+  against a pinned checksum.
 - **Proxmox Backup Server storage**, through `pvesh`: created once with an
   encryption key generated on the node, then kept in line (server,
   datastore, namespace, user, fingerprint). Prune runs on the PBS side.
@@ -68,6 +73,9 @@ which goes through the API, never through templated files.
 | `pve_host_disable_mail_to_root` | `false` | Turn off the built-in `mail-to-root` target |
 | `pve_host_api_users` | `[]` | API users: `user` (`name@pve`), `token`, `role` (own name, not `PVE*`), `privs`, `acls` (`path`, optional `propagate`, default true) |
 | `pve_host_api_token_dir` | `/root` | Where a new token's secret is written, as `<user>!<token>.token` (mode 0600, JSON, secret under `value`) |
+| `pve_host_vlan_aware_bridges` | `[]` | Bridges that must be VLAN-aware (checked, never changed) |
+| `pve_host_import_images` | `[]` | Images to download: `url`, `checksum` (`sha512:<hex>`); saved under the URL's file name |
+| `pve_host_import_dir` | `/var/lib/vz/import` | Import directory of the `local` storage |
 | `pve_host_backup_job` | `{}` | Backup job: `id`, `schedule`, `storage`, and `options` (vzdump job options by API name) |
 
 The token secret in `pve_host_pbs_storage.password` and the webhook URL in

@@ -106,3 +106,19 @@ pve_host_disable_mail_to_root: false
 #       - {path: /storage/local-zfs}
 pve_host_api_users: []
 pve_host_api_token_dir: /root
+
+# Bridges that must be VLAN-aware, for guests with a VLAN tag. The role
+# never writes /etc/network/interfaces (a bad template can cut off a node);
+# it only stops if one of these isn't VLAN-aware. Set it once in the GUI:
+# System > Network > <bridge> > VLAN aware, then Apply Configuration.
+pve_host_vlan_aware_bridges: []
+
+# Disk images (for example cloud images) for VMs created with import-from
+# (role pve_vm), downloaded into the import directory of the `local`
+# storage, whose content must include `import`. Checked against the
+# checksum; a file already there with the right checksum isn't fetched
+# again. The file name is the URL's last part.
+#   - url: https://cloud.debian.org/images/cloud/trixie/<build>/debian-13-genericcloud-amd64-<build>.qcow2
+#     checksum: "sha512:<from SHA512SUMS next to the image>"
+pve_host_import_images: []
+pve_host_import_dir: /var/lib/vz/import

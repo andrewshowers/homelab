@@ -45,6 +45,7 @@ commits (`compose_app`), each reached through its own Cloudflare Tunnel.
 | [`pbs_host_backup`](roles/pbs_host_backup/README.md) | Host directories (data pools, `/etc`) to Proxmox Backup Server on a timer. Runs on the Proxmox node |
 | [`pve_host`](roles/pve_host/README.md) | Proxmox VE 9 host settings: no-subscription repo, ZFS ARC ceiling, lid handling and kernel arguments for a laptop node, VMID range, PBS storage and backup job, Discord notifications, API users and tokens for automation. Runs on the node |
 | [`pve_lxc`](roles/pve_lxc/README.md) | LXC containers created through a node's API with `community.proxmox`, from the controller |
+| [`pve_vm`](roles/pve_vm/README.md) | Cloud-init VMs created through a node's API from an imported cloud image, from the controller |
 | [`etc_hosts`](roles/etc_hosts/README.md) | Names pinned in `/etc/hosts`, for hosts that must resolve without DNS. Used on the Proxmox node for the backup server |
 | [`net_config_pull`](roles/net_config_pull/README.md) | Nightly OPNsense and RouterOS config copies over SSH with pinned host keys, kept when they change. Runs on the Proxmox node |
 | [`pbs_stale_check`](roles/pbs_stale_check/README.md) | Hourly check that every backup group on Proxmox Backup Server has a recent snapshot, with a weekly summary. Runs on the backup server |
@@ -77,8 +78,9 @@ it.
    ansible-galaxy collection install -r requirements.yml
    ```
 
-   `pve_lxc` also needs `proxmoxer` and `requests` next to Ansible (with a
-   pipx install: `pipx inject ansible proxmoxer==2.3.0 requests`).
+   `pve_lxc` and `pve_vm` also need `proxmoxer` and `requests` next to
+   Ansible (with a pipx install: `pipx inject ansible proxmoxer==2.3.0
+   requests`).
 
 2. Create your private repo from the examples:
 

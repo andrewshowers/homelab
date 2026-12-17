@@ -1,0 +1,129 @@
+---
+- name: Check required variables
+  ansible.builtin.assert:
+    that:
+      - pve_vm_api_user | default('') | length > 0
+      - pve_vm_api_token_id | default('') | length > 0
+      - pve_vm_api_token_secret | default('') | length > 0
+      - pve_vm_ca_path | length > 0
+      - pve_vm_pubkeys | length > 0
+      - pve_vm_vms | rejectattr('vmid', 'defined') | list | length == 0
+      - pve_vm_vms | map(attribute='vmid') | unique | length == pve_vm_vms | length
+      - pve_vm_vms | rejectattr('name', 'defined') | list | length == 0
+      - pve_vm_vms | rejectattr('image', 'defined') | list | length == 0
+      - pve_vm_vms | rejectattr('ip', 'defined') | list | length == 0
+      - pve_vm_vms | rejectattr('gw', 'defined') | list | length == 0
+    fail_msg: >-
+      Set pve_vm_api_user, _token_id, _token_secret, pve_vm_ca_path and
+      pve_vm_pubkeys, and give every VM a unique vmid, name, image, ip and
+      gw. See roles/pve_vm/README.md.
+    quiet: true
+  delegate_to: localhost
+
+# The community.proxmox modules don't support check mode: in --check they
+# are skipped, so only this summary shows what a run would do.
+- name: Show the wanted VMs
+  ansible.builtin.debug:
+    msg: >-
+      {{ item.vmid }} {{ item.name }} {{ item.ip }}
+      {{- ' vlan ' ~ v.vlan if v.vlan | string | length > 0 else '' }}
+      {{ v.cores }} cores ({{ v.cpu }}, weight {{ v.cpuunits }}),
+      {{ v.memory }} MiB, {{ v.disk_gb }} GB on {{ v.storage }}
+      from {{ pve_vm_image_storage }}:import/{{ item.image }}
+  loop: "{{ pve_vm_vms }}"
+  loop_control:
+    label: "{{ item.vmid }}"
+  vars:
+    v: "{{ pve_vm_defaults | combine(item) }}"
+
+# Created once, with the root disk imported from the image in the same
+# call. Disks and network devices are creation-only; pve_vm_update pushes
+# the rest (CPU, memory, cloud-init, options).
+- name: Create or update the VMs
+  community.proxmox.proxmox_kvm:
+    api_host: "{{ pve_vm_api_host }}"
+    api_user: "{{ pve_vm_api_user }}"
+    api_token_id: "{{ pve_vm_api_token_id }}"
+    api_token_secret: "{{ pve_vm_api_token_secret }}"
+    ca_path: "{{ pve_vm_ca_path }}"
+    node: "{{ pve_vm_node }}"
+    vmid: "{{ v.vmid }}"
+    name: "{{ v.name }}"
+    ostype: l26
+    cpu: "{{ v.cpu }}"
+    sockets: 1
+    cores: "{{ v.cores }}"
+    cpuunits: "{{ v.cpuunits }}"
+    memory: "{{ v.memory }}"
+    balloon: "{{ v.balloon }}"
+    scsihw: virtio-scsi-single
+    scsi:
+      scsi0: >-
+        {{ v.storage }}:0,import-from={{ pve_vm_image_storage }}:import/{{ v.image }},discard=on,ssd=1,iothread=1
+    ide:
+      ide2: "{{ v.storage }}:cloudinit"
+    boot: order=scsi0
+    # Debian's cloud images log to the serial console.
+    serial:
+      serial0: socket
+    vga: serial0
+    agent: enabled=1
+    net:
+      net0: >-
+        virtio,bridge={{ v.bridge }}{{ ',tag=' ~ v.vlan if v.vlan | string | length > 0 else '' }}
+    ipconfig:
+      ipconfig0: "ip={{ v.ip }},gw={{ v.gw }}"
+    nameservers: "{{ v.nameservers if v.nameservers | length > 0 else omit }}"
+    searchdomains: "{{ v.searchdomains if v.searchdomains | length > 0 else omit }}"
+    ciuser: "{{ v.ciuser }}"
+    sshkeys: "{{ pve_vm_pubkeys | join('\n') }}"
+    onboot: "{{ v.onboot }}"
+    startup: "{{ v.startup if v.startup | length > 0 else omit }}"
+    tags: "{{ v.tags if v.tags | length > 0 else omit }}"
+    description: "{{ v.description }}"
+    timeout: 600
+    update: "{{ pve_vm_update | bool }}"
+    state: present
+  loop: "{{ pve_vm_vms }}"
+  loop_control:
+    label: "{{ item.vmid }} {{ item.name }}"
+  vars:
+    v: "{{ pve_vm_defaults | combine(item) }}"
+  delegate_to: localhost
+
+# Grows the imported image (a few GB) to the wanted size before the first
+# boot; cloud-init grows the root partition into it. Only grows: Proxmox
+# refuses to shrink a disk.
+- name: Size the root disks
+  community.proxmox.proxmox_disk:
+    api_host: "{{ pve_vm_api_host }}"
+    api_user: "{{ pve_vm_api_user }}"
+    api_token_id: "{{ pve_vm_api_token_id }}"
+    api_token_secret: "{{ pve_vm_api_token_secret }}"
+    ca_path: "{{ pve_vm_ca_path }}"
+    vmid: "{{ item.vmid }}"
+    disk: scsi0
+    size: "{{ (pve_vm_defaults | combine(item)).disk_gb }}G"
+    timeout: 300
+    state: resized
+  loop: "{{ pve_vm_vms }}"
+  loop_control:
+    label: "{{ item.vmid }} {{ item.name }}"
+  delegate_to: localhost
+
+- name: Start the VMs
+  community.proxmox.proxmox_kvm:
+    api_host: "{{ pve_vm_api_host }}"
+    api_user: "{{ pve_vm_api_user }}"
+    api_token_id: "{{ pve_vm_api_token_id }}"
+    api_token_secret: "{{ pve_vm_api_token_secret }}"
+    ca_path: "{{ pve_vm_ca_path }}"
+    node: "{{ pve_vm_node }}"
+    vmid: "{{ item.vmid }}"
+    timeout: 120
+    state: started
+  loop: "{{ pve_vm_vms }}"
+  loop_control:
+    label: "{{ item.vmid }} {{ item.name }}"
+  when: (pve_vm_defaults | combine(item)).start | bool
+  delegate_to: localhost

@@ -1,0 +1,10 @@
+---
+# Creates VMs through each node's API (role pve_vm), from the controller:
+# the play hosts are the Proxmox nodes, but no task connects to them over
+# SSH. The disk images come from pve_host (pve_host_import_images).
+# Configure the new VMs with their own playbook.
+- name: Provision VMs
+  hosts: pve_managed
+  gather_facts: false
+  roles:
+    - pve_vm
