@@ -1,0 +1,216 @@
+---
+- name: Check the variables
+  ansible.builtin.assert:
+    that:
+      - devbox_user | length > 0
+      - devbox_hugo_sha256 | length == 64
+    quiet: true
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name: "{{ devbox_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create the apt keyrings directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+# --- GitHub CLI -------------------------------------------------------------
+
+- name: Fetch the GitHub CLI signing key
+  ansible.builtin.get_url:
+    url: https://cli.github.com/packages/githubcli-archive-keyring.gpg
+    dest: /etc/apt/keyrings/githubcli-archive-keyring.gpg
+    mode: "0644"
+
+- name: Add the GitHub CLI repository
+  ansible.builtin.deb822_repository:
+    name: github-cli
+    types: [deb]
+    uris: https://cli.github.com/packages
+    suites: [stable]
+    components: [main]
+    architectures: [amd64]
+    signed_by: /etc/apt/keyrings/githubcli-archive-keyring.gpg
+    state: present
+
+- name: Install the GitHub CLI
+  ansible.builtin.apt:
+    name: gh
+    state: present
+    update_cache: true
+
+# --- Node.js ----------------------------------------------------------------
+
+- name: Fetch the NodeSource signing key
+  ansible.builtin.get_url:
+    url: https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
+    dest: /etc/apt/keyrings/nodesource.asc
+    mode: "0644"
+
+- name: Add the NodeSource repository
+  ansible.builtin.deb822_repository:
+    name: nodesource
+    types: [deb]
+    uris: "https://deb.nodesource.com/node_{{ devbox_node_major }}.x"
+    suites: [nodistro]
+    components: [main]
+    architectures: [amd64]
+    signed_by: /etc/apt/keyrings/nodesource.asc
+    state: present
+
+# Debian ships its own, older nodejs; pin NodeSource's.
+- name: Prefer NodeSource for nodejs
+  ansible.builtin.copy:
+    dest: /etc/apt/preferences.d/nodesource
+    content: |
+      Package: nodejs
+      Pin: origin deb.nodesource.com
+      Pin-Priority: 1001
+    mode: "0644"
+
+- name: Install Node.js
+  ansible.builtin.apt:
+    name: nodejs
+    state: present
+    update_cache: true
+
+# --- Hugo -------------------------------------------------------------------
+
+- name: Download Hugo extended
+  ansible.builtin.get_url:
+    url: "https://github.com/gohugoio/hugo/releases/download/v{{ devbox_hugo_version }}/hugo_extended_{{ devbox_hugo_version }}_linux-amd64.deb"
+    dest: "/var/cache/apt/archives/hugo_extended_{{ devbox_hugo_version }}_linux-amd64.deb"
+    checksum: "sha256:{{ devbox_hugo_sha256 }}"
+    mode: "0644"
+  register: devbox_hugo_deb
+
+# In check mode a new download doesn't happen, so there's no file to read.
+- name: Install Hugo extended
+  ansible.builtin.apt:
+    deb: "/var/cache/apt/archives/hugo_extended_{{ devbox_hugo_version }}_linux-amd64.deb"
+    state: present
+  when: not (ansible_check_mode and devbox_hugo_deb is changed)
+
+# --- Docker -----------------------------------------------------------------
+# The docker role installs the engine (playbook); this adds the user.
+
+- name: Add the user to the docker group
+  ansible.builtin.user:
+    name: "{{ devbox_user }}"
+    groups: docker
+    append: true
+
+# --- Playwright system libraries ----------------------------------------------
+# install-deps runs apt itself; the marker makes it once per version.
+
+- name: Create the role's state directory
+  ansible.builtin.file:
+    path: /var/lib/devbox
+    state: directory
+    mode: "0755"
+
+- name: Install Playwright's Chromium system libraries
+  ansible.builtin.command:
+    cmd: npx -y playwright@{{ devbox_playwright_version }} install-deps chromium
+    creates: /var/lib/devbox/playwright-deps-{{ devbox_playwright_version }}
+  environment:
+    npm_config_cache: /root/.npm
+
+- name: Record the Playwright deps version
+  ansible.builtin.file:
+    path: /var/lib/devbox/playwright-deps-{{ devbox_playwright_version }}
+    state: touch
+    modification_time: preserve
+    access_time: preserve
+    mode: "0644"
+  when: not ansible_check_mode
+
+# --- User tools ---------------------------------------------------------------
+
+- name: Set the user's npm prefix to ~/.local
+  ansible.builtin.copy:
+    dest: "/home/{{ devbox_user }}/.npmrc"
+    content: "prefix=/home/{{ devbox_user }}/.local\n"
+    owner: "{{ devbox_user }}"
+    group: "{{ devbox_user }}"
+    mode: "0644"
+
+# Debian's ~/.profile adds ~/.local/bin to PATH when it exists at login.
+- name: Create ~/.local/bin
+  ansible.builtin.file:
+    path: "/home/{{ devbox_user }}/.local/bin"
+    state: directory
+    owner: "{{ devbox_user }}"
+    group: "{{ devbox_user }}"
+    mode: "0755"
+
+- name: Install pre-commit
+  community.general.pipx:
+    name: pre-commit
+    state: present
+  become: true
+  become_user: "{{ devbox_user }}"
+
+- name: Install Claude Code (native installer; updates itself)
+  ansible.builtin.shell:
+    cmd: set -o pipefail && curl -fsSL https://claude.ai/install.sh | bash
+    executable: /bin/bash
+    creates: "/home/{{ devbox_user }}/.local/bin/claude"
+  become: true
+  become_user: "{{ devbox_user }}"
+  when: devbox_install_claude_code | bool
+
+- name: Install Codex (npm, user prefix; updates itself)
+  ansible.builtin.command:
+    cmd: npm install -g @openai/codex
+    creates: "/home/{{ devbox_user }}/.local/bin/codex"
+  become: true
+  become_user: "{{ devbox_user }}"
+  when: devbox_install_codex | bool
+
+# --- Git ----------------------------------------------------------------------
+
+- name: Set the user's git identity
+  community.general.git_config:
+    name: "user.{{ item.key }}"
+    value: "{{ item.value }}"
+    scope: global
+  loop: "{{ {'name': devbox_git_name, 'email': devbox_git_email} | dict2items }}"
+  loop_control:
+    label: "user.{{ item.key }}"
+  when: item.value | length > 0
+  become: true
+  become_user: "{{ devbox_user }}"
+
+- name: Create the denylist directory
+  ansible.builtin.file:
+    path: "{{ devbox_denylist_dest }}/denylist"
+    state: directory
+    owner: "{{ devbox_user }}"
+    group: "{{ devbox_user }}"
+    mode: "0700"
+  when: devbox_denylist_src | length > 0
+
+- name: Copy the denylists
+  ansible.builtin.copy:
+    src: "{{ devbox_denylist_src }}/{{ item }}"
+    dest: "{{ devbox_denylist_dest }}/denylist/{{ item }}"
+    owner: "{{ devbox_user }}"
+    group: "{{ devbox_user }}"
+    mode: "0600"
+  loop: [literal.txt, regex.txt]
+  when: devbox_denylist_src | length > 0
+
+- name: Point the private-strings hooks at the denylists
+  community.general.git_config:
+    name: homelab.private
+    value: "{{ devbox_denylist_dest }}"
+    scope: global
+  become: true
+  become_user: "{{ devbox_user }}"
+  when: devbox_denylist_src | length > 0

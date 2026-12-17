@@ -1,0 +1,38 @@
+# devbox
+
+Toolchain for a VM where AI coding agents (Claude Code, Codex) work on
+personal projects: base dev packages, the GitHub CLI, Node.js from
+NodeSource, Hugo extended, Playwright's Chromium system libraries,
+pre-commit, and the two agent CLIs. Pair it with `baseline` and `docker`
+(see `playbooks/deploy-devbox.yml`).
+
+The VM's network isolation is the security boundary. `devbox_user` keeps
+its sudo and joins the `docker` group, which is root-equivalent anyway.
+
+Claude Code and Codex are installed once and then update themselves:
+Claude Code through its native installer into `~/.local/bin`, Codex from
+npm with a per-user prefix (`~/.local`), so updates need no sudo. Debian's
+`~/.profile` puts `~/.local/bin` on `PATH` at login.
+
+Tested on Debian 13 (genericcloud image).
+
+## Variables
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `devbox_user` | `andrew` | The user agents run as. Must exist |
+| `devbox_packages` | see `defaults/main.yml` | Base packages |
+| `devbox_node_major` | `26` | NodeSource major version |
+| `devbox_hugo_version` / `devbox_hugo_sha256` | `0.172.3` / its checksum | Hugo extended `.deb` from the GitHub release |
+| `devbox_playwright_version` | `1.66.0` | Version whose `install-deps chromium` installs the system libraries, once per version |
+| `devbox_install_claude_code` | `true` | Install Claude Code for `devbox_user` |
+| `devbox_install_codex` | `true` | Install Codex for `devbox_user` |
+| `devbox_denylist_src` | `""` | Directory on the controller holding `literal.txt` and `regex.txt`. Copied to the VM and set as `git config homelab.private`, so the private-strings pre-commit hooks work there. Empty skips it |
+| `devbox_denylist_dest` | `~/.config/homelab-private` | Where the copy goes (the hooks read `<dest>/denylist/`) |
+| `devbox_git_name` / `devbox_git_email` | `""` | Global git identity for `devbox_user`. Empty leaves it unset |
+
+Logins (Claude Code, Codex, `gh`) are interactive and stay manual.
+
+## Requirements
+
+Collection `community.general` (`pipx`, `git_config`).

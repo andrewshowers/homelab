@@ -1,0 +1,46 @@
+---
+# Toolchain for a VM where AI coding agents work (Claude Code, Codex).
+# Agents run as devbox_user; the VM's network isolation is the boundary,
+# not the user (it has sudo, and the docker group is root-equivalent).
+devbox_user: andrew
+
+devbox_packages:
+  - git
+  - build-essential
+  - jq
+  - ripgrep
+  - fd-find
+  - tmux
+  - unzip
+  - python3-venv
+  - pipx
+  - libimage-exiftool-perl   # the blog's image-metadata pre-commit hook
+
+# Node.js from NodeSource. Even majors become LTS each October.
+devbox_node_major: 26
+
+# Hugo extended, pinned .deb from the GitHub release (checksum from the
+# release's checksums.txt).
+devbox_hugo_version: "0.172.3"
+devbox_hugo_sha256: e11b3a4433f2812d7fbdb6f7ea87ab2cec47f76a06493b480a32f7201775c131
+
+# System libraries for Playwright's Chromium, installed through Playwright's
+# own install-deps at this version. Browsers themselves are per project
+# (npx playwright install), in the user's cache.
+devbox_playwright_version: "1.66.0"
+
+# Installed once as devbox_user, then they update themselves. Claude Code
+# from its native installer into ~/.local/bin; Codex from npm with a
+# per-user prefix (~/.local), so its updates need no sudo.
+devbox_install_claude_code: true
+devbox_install_codex: true
+
+# Denylist for the private-strings pre-commit hooks (blog, homelab):
+# copied from the controller's private repo, and git config homelab.private
+# points at it. Empty skips it.
+devbox_denylist_src: ""
+devbox_denylist_dest: "/home/{{ devbox_user }}/.config/homelab-private"
+
+# Global git identity for devbox_user. Empty leaves it unset.
+devbox_git_name: ""
+devbox_git_email: ""
