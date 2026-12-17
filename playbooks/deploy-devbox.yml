@@ -1,8 +1,9 @@
 ---
 # The dev VM (group `dev_vms`): the QEMU guest agent (Debian's genericcloud
 # image doesn't ship it; Proxmox needs it for the VM's IP, clean shutdowns
-# and consistent backups), then baseline, Docker and the devbox toolchain.
-# Connects as a sudo user (ansible_user/ansible_become in group_vars).
+# and consistent backups), then baseline, Docker, the devbox toolchain and
+# Tailscale (joins with a tag:devbox auth key; the tailnet policy gives that
+# tag no outbound access). Connects as a sudo user (group_vars).
 - name: Configure the dev VM
   hosts: dev_vms
   become: true
@@ -26,3 +27,4 @@
     - baseline
     - docker
     - devbox
+    - tailscale

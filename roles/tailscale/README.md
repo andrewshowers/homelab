@@ -1,6 +1,8 @@
 # tailscale
 
-Installs Tailscale in an LXC container and logs it in with an auth key, once.
+Installs Tailscale in an LXC container or a VM and logs it in with an auth key,
+once. A node that isn't logged in yet needs `tailscale_authkey` set; the role
+stops rather than wait on an interactive login.
 
 `tailscale up` is not idempotent and re-authenticates on every run, so the
 role checks `tailscale status` first and only runs it for a node that isn't

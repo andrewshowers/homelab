@@ -53,6 +53,19 @@
   check_mode: false   # read-only; later tasks need its output in check mode too
   failed_when: false
 
+# Without a key `tailscale up` prints a login URL and waits forever.
+- name: Require an auth key for a new node
+  ansible.builtin.assert:
+    that: tailscale_authkey | length > 0
+    fail_msg: >-
+      This node isn't logged in and tailscale_authkey is empty. Create an
+      auth key in the admin console and put it in the vault.
+    quiet: true
+  when:
+    - tailscale_authenticate | bool
+    - tailscale_status.rc != 0
+      or (tailscale_status.stdout | from_json).BackendState != 'Running'
+
 - name: Bring a NEW node up
   ansible.builtin.command: >-
     tailscale up --authkey={{ tailscale_authkey }} {{ tailscale_up_args }}
