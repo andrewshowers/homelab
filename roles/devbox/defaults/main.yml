@@ -77,3 +77,14 @@ devbox_codex_rules: |
       decision = "forbidden",
       justification = "Open the PR and stop: a person reviews and merges.",
   )
+  # Hooks guard main (a pre-push hook refuses pushes to it); don't skip them.
+  prefix_rule(
+      pattern = ["git", "push", "--no-verify"],
+      decision = "forbidden",
+      justification = "Git hooks must run; push without --no-verify.",
+  )
+
+# Top-level keys set in ~/.codex/config.toml (TOML values, as strings).
+# Codex reads AGENTS.md; the repos here keep their rules in CLAUDE.md.
+devbox_codex_config:
+  project_doc_fallback_filenames: '["CLAUDE.md"]'

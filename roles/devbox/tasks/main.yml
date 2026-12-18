@@ -365,3 +365,17 @@
       when:
         - devbox_install_codex | bool
         - devbox_codex_rules | length > 0
+
+    # Top-level TOML keys go before the first [table], so insert at the top.
+    - name: Set Codex's config keys
+      ansible.builtin.lineinfile:
+        path: "/home/{{ devbox_user }}/.codex/config.toml"
+        regexp: "^{{ item.key }}\\s*="
+        line: "{{ item.key }} = {{ item.value }}"
+        insertbefore: BOF
+        create: true
+        mode: "0600"
+      loop: "{{ devbox_codex_config | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when: devbox_install_codex | bool
