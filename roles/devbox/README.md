@@ -33,6 +33,8 @@ Tested on Debian 13 (genericcloud image).
 | `devbox_denylist_src` | `""` | Directory on the controller holding `literal.txt` and `regex.txt`. Copied to the VM and set as `git config homelab.private`, so the private-strings pre-commit hooks work there. Empty skips it |
 | `devbox_denylist_dest` | `~/.config/homelab-private` | Where the copy goes (the hooks read `<dest>/denylist/`) |
 | `devbox_git_name` / `devbox_git_email` | `""` | Global git identity for `devbox_user`. Empty leaves it unset |
+| `devbox_claude_settings` | attribution off, deny `gh pr merge` | Merged into `~/.claude/settings.json`; other keys kept, lists unioned |
+| `devbox_codex_rules` | forbid `gh pr merge` | Codex prefix rules in `~/.codex/rules/devbox.rules` (Codex's own `default.rules` is left alone) |
 
 Logins (Claude Code, Codex, `gh`) are interactive and stay manual.
 

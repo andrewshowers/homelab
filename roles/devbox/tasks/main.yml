@@ -323,3 +323,45 @@
       become_user: "{{ devbox_user }}"
       environment:
         XDG_RUNTIME_DIR: /run/user/{{ devbox_uid.stdout }}
+
+- name: Agent settings
+  become: true
+  become_user: "{{ devbox_user }}"
+  block:
+    - name: Create ~/.claude and ~/.codex/rules
+      ansible.builtin.file:
+        path: "/home/{{ devbox_user }}/{{ item }}"
+        state: directory
+        mode: "0700"
+      loop:
+        - .claude
+        - .codex
+        - .codex/rules
+      when: devbox_install_claude_code | bool or devbox_install_codex | bool
+
+    - name: Read Claude Code's settings
+      ansible.builtin.slurp:
+        src: "/home/{{ devbox_user }}/.claude/settings.json"
+      register: devbox_claude_settings_current
+      failed_when: false
+      when: devbox_install_claude_code | bool
+
+    # Merge instead of templating, so settings other tools write (Rex's
+    # hook, /config choices) survive. append_rp unions lists.
+    - name: Merge the role's Claude Code settings
+      ansible.builtin.copy:
+        dest: "/home/{{ devbox_user }}/.claude/settings.json"
+        content: "{{ ((devbox_claude_settings_current.content | default('e30=') | b64decode | from_json)
+          | combine(devbox_claude_settings, recursive=true, list_merge='append_rp'))
+          | to_nice_json(indent=2) }}\n"
+        mode: "0600"
+      when: devbox_install_claude_code | bool
+
+    - name: Write Codex's command rules
+      ansible.builtin.copy:
+        dest: "/home/{{ devbox_user }}/.codex/rules/devbox.rules"
+        content: "{{ devbox_codex_rules }}"
+        mode: "0600"
+      when:
+        - devbox_install_codex | bool
+        - devbox_codex_rules | length > 0

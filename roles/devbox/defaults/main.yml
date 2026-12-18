@@ -15,6 +15,7 @@ devbox_packages:
   - python3-venv
   - pipx
   - libimage-exiftool-perl   # the blog's image-metadata pre-commit hook
+  - bubblewrap              # Codex's sandbox (it falls back to a bundled copy)
 
 # Node.js from NodeSource. Even majors become LTS each October.
 devbox_node_major: 26
@@ -53,3 +54,26 @@ devbox_install_rex: true
 devbox_rex_channel: stable
 # Install Rex's agent skill for Claude Code (~/.claude/skills/rex).
 devbox_rex_skill: true
+
+# Agent settings, merged into ~/.claude/settings.json (keys not listed here,
+# such as Rex's SessionStart hook, are kept; lists are unioned). Agents open
+# pull requests and a person merges them, so `gh pr merge` is denied.
+devbox_claude_settings:
+  attribution:
+    commit: ""
+    pr: ""
+    sessionUrl: false
+  permissions:
+    deny:
+      - "Bash(gh pr merge:*)"
+
+# Codex command rules (Starlark prefix_rule), written to
+# ~/.codex/rules/devbox.rules. Codex appends approvals the user grants to
+# default.rules, so the role leaves that file alone.
+devbox_codex_rules: |
+  # Agents open pull requests; a person reviews and merges them.
+  prefix_rule(
+      pattern = ["gh", "pr", "merge"],
+      decision = "forbidden",
+      justification = "Open the PR and stop: a person reviews and merges.",
+  )
