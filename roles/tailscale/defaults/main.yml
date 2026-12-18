@@ -6,6 +6,10 @@ tailscale_hostname: "{{ inventory_hostname }}"
 # targets one of them; with a static-port outbound NAT rule they collide.
 tailscale_port: 41641
 
+# Let tailscaled update itself from the apt repository (about a week after
+# each release). On by default: nodes reachable from the internet need it.
+tailscale_auto_update: true
+
 # Set to false when you are migrating an EXISTING node's identity by copying
 # tailscaled.state from the old container. In that case the node is already
 # authenticated the moment tailscaled starts, and running `tailscale up` with

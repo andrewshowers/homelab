@@ -95,3 +95,20 @@
     - not (tailscale_authenticate | bool)
     - tailscale_status.rc != 0
       or (tailscale_status.stdout | from_json).BackendState != 'Running'
+
+# Auto-update uses the apt repository added above. Read the current pref so
+# the task only reports a change when it makes one.
+- name: Read tailscaled's prefs
+  ansible.builtin.command: tailscale debug prefs
+  register: tailscale_prefs
+  changed_when: false
+  check_mode: false   # read-only
+  failed_when: false
+
+- name: Set Tailscale auto-update
+  ansible.builtin.command: tailscale set --auto-update={{ tailscale_auto_update | bool | lower }}
+  when:
+    - tailscale_prefs.rc == 0
+    - ((tailscale_prefs.stdout | from_json).AutoUpdate.Apply | default(false) | bool)
+      != (tailscale_auto_update | bool)
+  changed_when: true
