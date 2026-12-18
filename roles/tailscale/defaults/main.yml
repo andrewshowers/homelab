@@ -1,6 +1,11 @@
 ---
 tailscale_hostname: "{{ inventory_hostname }}"
 
+# UDP port tailscaled listens on (and sends from). The package default is
+# 41641. Give each node behind the same NAT its own port when a port forward
+# targets one of them; with a static-port outbound NAT rule they collide.
+tailscale_port: 41641
+
 # Set to false when you are migrating an EXISTING node's identity by copying
 # tailscaled.state from the old container. In that case the node is already
 # authenticated the moment tailscaled starts, and running `tailscale up` with

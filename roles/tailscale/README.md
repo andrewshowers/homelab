@@ -25,6 +25,7 @@ The role fails early if the device is missing.
 | Variable | Default | Description |
 | --- | --- | --- |
 | `tailscale_hostname` | `inventory_hostname` | Node name in the tailnet |
+| `tailscale_port` | `41641` | UDP port for `tailscaled` (`PORT` in `/etc/default/tailscaled`); restarts it on change. Give nodes behind one NAT distinct ports when one gets a port forward |
 | `tailscale_authenticate` | `true` | Log in with the auth key. Set `false` when migrating an existing node's identity (see below) |
 | `tailscale_authkey` | `vault_tailscale_authkey` | Auth key for new nodes |
 | `tailscale_up_args` | `--hostname=... --accept-dns=false` | Extra `tailscale up` arguments. Subnet routes are deliberately not accepted: a LAN server doesn't need them |

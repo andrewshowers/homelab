@@ -36,6 +36,15 @@
     state: present
     update_cache: true
 
+# The package ships PORT="41641". Nodes behind one NAT need distinct ports
+# for a port forward to reach the right one (static-port NAT collides).
+- name: Set tailscaled's UDP port
+  ansible.builtin.lineinfile:
+    path: /etc/default/tailscaled
+    regexp: '^PORT='
+    line: 'PORT="{{ tailscale_port }}"'
+  notify: Restart tailscaled
+
 - name: Enable tailscaled
   ansible.builtin.systemd:
     name: tailscaled
