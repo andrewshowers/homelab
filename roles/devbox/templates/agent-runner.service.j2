@@ -1,0 +1,9 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Start agent runs from GitHub (assignments, @mentions, agent:go)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/agent-runner tick

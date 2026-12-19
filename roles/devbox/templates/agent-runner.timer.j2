@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Check GitHub for agent work every {{ devbox_agent_runner_interval }}
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec={{ devbox_agent_runner_interval }}
+
+[Install]
+WantedBy=timers.target

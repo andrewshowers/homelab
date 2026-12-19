@@ -1,0 +1,396 @@
+#!/usr/bin/env python3
+# {{ ansible_managed }}
+"""Start agent-issue runs from GitHub, one tick at a time (a systemd timer).
+
+  agent-runner tick       read triggers, start queued runs, tidy up
+  agent-runner status     show what's queued and running
+  agent-runner exec ...   (internal) one run, inside its systemd unit
+
+Triggers, accepted only from people with write access to the repo:
+- an issue assigned to the bot account: a new run;
+- a comment (on an issue or PR, or a review) that starts with @<bot>:
+  a run on that item; on a PR, the comment is the feedback;
+- the label agent:go, added by hand.
+The tick turns the first two into agent:go (and reacts with eyes to the
+comment), so the queue is every open issue and PR labelled agent:go.
+
+A queued item starts when its CLI has a free slot: agent:go becomes
+agent:running, and agent-issue runs in a transient user unit
+agent-<slot>-<cli>-<repo>-<number> with a time limit. When it ends, the
+label goes; on failure it becomes agent:failed. Labels agent:claude,
+agent:codex, model:<alias> and effort:<level> choose the agent; without
+them a PR keeps the agent and model of its last run.
+
+Each tick also rebases the bot's open PRs that are behind their base (on
+GitHub's side); a PR that can't be rebased cleanly gets needs-rebase.
+Logs: journalctl --user -u agent-runner -u 'agent-*'
+"""
+
+CONFIG = {{ devbox_agent_runner_config | to_json }}
+{% raw %}
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from urllib.parse import quote
+
+HOME = Path.home()
+STATE = HOME / ".local/state/agent-runner"
+AGENT_ISSUE = HOME / ".local/bin/agent-issue"
+BOT = CONFIG["bot"]
+EFFORTS = ("low", "medium", "high", "xhigh")
+MARKER_RE = re.compile(r"<!-- agent run=\S+ cli=(\w+) model=(\S+) -->")
+UNIT_RE = re.compile(r"^agent-(\d+)-(claude|codex)-(.+)-(\d+)\.service$")
+LABELS = {
+    "agent:go": ("0e8a16", "Queue an agent run (new run on an issue, refine on a PR)"),
+    "agent:running": ("fbca04", "An agent run is in progress"),
+    "agent:failed": ("d93f0b", "The last agent run failed; see the devbox log"),
+    "agent:claude": ("c5def5", "Run with Claude Code"),
+    "agent:codex": ("c5def5", "Run with Codex"),
+    "needs-rebase": ("b60205", "Behind its base and doesn't rebase cleanly"),
+}
+for alias in CONFIG["models"]:
+    LABELS[f"model:{alias}"] = ("bfd4f2", f"Run with model {alias}")
+for level in ("high", "xhigh"):
+    LABELS[f"effort:{level}"] = ("bfd4f2", f"Run with {level} reasoning effort")
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def gh(*args, check=True, repo=None):
+    cmd = ["gh", *args] + (["--repo", repo] if repo else [])
+    p = subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if check and p.returncode != 0:
+        raise RuntimeError(f"{' '.join(cmd)}: {p.stderr.strip()}")
+    return p
+
+
+def api(path, *args, check=True):
+    p = gh("api", path, *args, check=check)
+    return json.loads(p.stdout) if p.returncode == 0 and p.stdout.strip() else None
+
+
+def api_list(path):
+    p = gh("api", "--paginate", "--slurp", path)
+    return [x for page in json.loads(p.stdout) for x in page]
+
+
+class Repo:
+    def __init__(self, clone):
+        self.clone = HOME / clone
+        self.key = re.sub(r"[^A-Za-z0-9_.]", "_", self.clone.name)
+        url = subprocess.run(["git", "-C", str(self.clone), "remote", "get-url", "origin"],
+                             text=True, stdout=subprocess.PIPE, check=True).stdout.strip()
+        m = re.search(r"github\.com[:/](.+?)(\.git)?$", url)
+        self.name = m.group(1)
+        self.perms = {}
+
+    def trusted(self, login):
+        if not login or login == BOT:
+            return False
+        if login not in self.perms:
+            p = api(f"repos/{self.name}/collaborators/{login}/permission", check=False)
+            self.perms[login] = (p or {}).get("permission") in ("admin", "maintain", "write")
+        return self.perms[login]
+
+    def labelled(self, label):
+        """Open issues and PRs with this label, oldest first."""
+        items = []
+        for kind in ("issue", "pr"):
+            p = gh(kind, "list", "--label", label, "--state", "open", "--limit", "100",
+                   "--json", "number,labels,createdAt", repo=self.name)
+            for it in json.loads(p.stdout):
+                it["kind"] = kind
+                it["labels"] = {lab["name"] for lab in it["labels"]}
+                items.append(it)
+        return sorted(items, key=lambda it: it["createdAt"])
+
+    def edit_labels(self, n, add=(), remove=()):
+        edit_labels(self.name, n, add, remove)
+
+    def ensure_labels(self):
+        done = STATE / f"labels-{self.key}"
+        want = sorted(LABELS)
+        if done.exists() and done.read_text().split() == want:
+            return
+        have = {lab["name"] for lab in json.loads(gh(
+            "label", "list", "--limit", "300", "--json", "name", repo=self.name).stdout)}
+        for name in want:
+            if name not in have:
+                color, desc = LABELS[name]
+                gh("label", "create", name, "--color", color, "--description", desc,
+                   repo=self.name, check=False)
+                log(f"{self.name}: created label {name}")
+        done.write_text("\n".join(want))
+
+
+def edit_labels(name, n, add=(), remove=()):
+    """Issue and PR labels alike, through the issues API."""
+    path = f"repos/{name}/issues/{n}/labels"
+    if add:
+        gh("api", "-X", "POST", path, *[a for lab in add for a in ("-f", f"labels[]={lab}")],
+           check=False)
+    for lab in remove:
+        gh("api", "-X", "DELETE", f"{path}/{quote(lab, safe='')}", check=False)
+
+
+# --- triggers ---------------------------------------------------------------
+
+def leading_mention(body):
+    return bool(BOT) and re.match(rf"\s*@{re.escape(BOT)}\b", body or "", re.I) is not None
+
+
+def has_eyes(path):
+    reactions = api(f"{path}/reactions?content=eyes&per_page=100", check=False) or []
+    return any((r.get("user") or {}).get("login") == BOT for r in reactions)
+
+
+def queue(repo, n, why):
+    it = api(f"repos/{repo.name}/issues/{n}")
+    labels = {lab["name"] for lab in it["labels"]}
+    if it["state"] != "open":
+        return
+    if "agent:go" not in labels:
+        repo.edit_labels(n, add=["agent:go"], remove=["agent:failed"])
+        log(f"{repo.name}#{n}: queued ({why})")
+
+
+def read_notifications(repos):
+    """Turn the bot's assignments and leading @mentions into agent:go."""
+    if not BOT:
+        return
+    by_name = {r.name: r for r in repos}
+    for t in api_list("notifications?per_page=50"):
+        repo = by_name.get(t["repository"]["full_name"])
+        url = (t["subject"] or {}).get("url") or ""
+        m = re.search(r"/(issues|pulls)/(\d+)$", url)
+        if repo and m:
+            n, since = int(m.group(2)), t.get("last_read_at") or ""
+            try:
+                handle_thread(repo, n, m.group(1) == "pulls", since)
+            except RuntimeError as e:
+                log(f"{repo.name}#{n}: skipped notification: {e}")
+                continue
+        gh("api", "-X", "PATCH", f"notifications/threads/{t['id']}", check=False)
+
+
+def handle_thread(repo, n, is_pr, since):
+    base = f"repos/{repo.name}"
+    issue = api(f"{base}/issues/{n}")
+    if not is_pr:
+        if BOT in [a["login"] for a in issue.get("assignees") or []]:
+            events = [e for e in api_list(f"{base}/issues/{n}/events?per_page=100")
+                      if e["event"] == "assigned"
+                      and (e.get("assignee") or {}).get("login") == BOT
+                      and e["created_at"] > since]
+            if events and repo.trusted((events[-1].get("actor") or {}).get("login")):
+                queue(repo, n, f"assigned by {events[-1]['actor']['login']}")
+    # Leading @mentions: the issue or PR body, comments, review comments, reviews.
+    found = []
+    if issue["created_at"] > since and leading_mention(issue.get("body")):
+        found.append((issue["user"]["login"], f"{base}/issues/{n}"))
+    q = f"?per_page=100&since={since}" if since else "?per_page=100"
+    for c in api_list(f"{base}/issues/{n}/comments{q}"):
+        if leading_mention(c["body"]):
+            found.append((c["user"]["login"], f"{base}/issues/comments/{c['id']}"))
+    if is_pr:
+        for c in api_list(f"{base}/pulls/{n}/comments{q}"):
+            if leading_mention(c["body"]):
+                found.append((c["user"]["login"], f"{base}/pulls/comments/{c['id']}"))
+        for r in api_list(f"{base}/pulls/{n}/reviews?per_page=100"):
+            if (r.get("submitted_at") or "") > since and leading_mention(r.get("body")):
+                found.append((r["user"]["login"], None))
+    for login, path in found:
+        if not repo.trusted(login) or (path and has_eyes(path)):
+            continue
+        if path:
+            gh("api", "-X", "POST", f"{path}/reactions", "-f", "content=eyes", check=False)
+        queue(repo, n, f"mentioned by {login}")
+
+
+# --- runs -------------------------------------------------------------------
+
+def active_units():
+    p = subprocess.run(["systemctl", "--user", "list-units", "agent-*", "--state=active",
+                        "--no-legend", "--plain"], text=True, stdout=subprocess.PIPE)
+    units = []
+    for line in p.stdout.splitlines():
+        m = UNIT_RE.match(line.split()[0]) if line.strip() else None
+        if m:
+            units.append(dict(slot=int(m.group(1)), cli=m.group(2), key=m.group(3),
+                              n=int(m.group(4))))
+    return units
+
+
+def last_marker(repo, n):
+    """CLI and model of the last agent run on a PR, from its markers."""
+    p = gh("pr", "view", str(n), "--json", "body,comments", repo=repo.name, check=False)
+    if p.returncode != 0:
+        return None
+    pr = json.loads(p.stdout)
+    found = None
+    for text in [pr["body"]] + [c["body"] for c in pr["comments"]]:
+        for m in MARKER_RE.finditer(text or ""):
+            found = (m.group(1), m.group(2))
+    return found
+
+
+def choose_agent(repo, item):
+    labels = item["labels"]
+    cli = model = effort = None
+    for alias, spec in CONFIG["models"].items():
+        if f"model:{alias}" in labels:
+            cli, model = spec["cli"], spec["model"]
+    if cli is None:
+        cli = "claude" if "agent:claude" in labels else "codex" if "agent:codex" in labels else None
+    for level in EFFORTS:
+        if f"effort:{level}" in labels:
+            effort = level
+    if cli is None and item["kind"] == "pr":
+        prev = last_marker(repo, item["number"])
+        if prev:
+            cli, model = prev[0], (prev[1] if prev[1] != "default" else None)
+    return cli or CONFIG["default_cli"], model, effort
+
+
+def start_queued(repos):
+    running = active_units()
+    total = sum(CONFIG["slots"].values())
+    for repo in repos:
+        for item in repo.labelled("agent:go"):
+            n = item["number"]
+            if any(u["key"] == repo.key and u["n"] == n for u in running):
+                continue  # already running; agent:go stays for one more pass
+            cli, model, effort = choose_agent(repo, item)
+            busy = sum(1 for u in running if u["cli"] == cli)
+            free = [s for s in range(total) if s not in {u["slot"] for u in running}]
+            if busy >= CONFIG["slots"].get(cli, 0) or not free:
+                log(f"{repo.name}#{n}: waiting for a {cli} slot")
+                continue
+            slot = free[0]
+            unit = f"agent-{slot}-{cli}-{repo.key}-{n}"
+            repo.edit_labels(n, add=["agent:running"], remove=["agent:go", "agent:failed"])
+            cmd = ["systemd-run", "--user", "--quiet", "--collect", f"--unit={unit}",
+                   f"--property=RuntimeMaxSec={CONFIG['timeout_min'] * 60}",
+                   f"--setenv=PATH={os.environ.get('PATH', '')}",
+                   f"--working-directory={repo.clone}", "--",
+                   str(Path(sys.argv[0]).resolve()), "exec", str(repo.clone), repo.name, str(n), cli, str(slot),
+                   model or "", effort or ""]
+            p = subprocess.run(cmd, text=True, stderr=subprocess.PIPE)
+            if p.returncode != 0:
+                log(f"{repo.name}#{n}: couldn't start {unit}: {p.stderr.strip()}")
+                repo.edit_labels(n, add=["agent:go"], remove=["agent:running"])
+                continue
+            log(f"{repo.name}#{n}: started {unit}"
+                + (f" (model {model})" if model else "") + (f" (effort {effort})" if effort else ""))
+            running.append(dict(slot=slot, cli=cli, key=repo.key, n=n))
+
+
+def reap_stale(repos):
+    """agent:running with no unit: the run died (time limit, reboot)."""
+    running = active_units()
+    for repo in repos:
+        for item in repo.labelled("agent:running"):
+            n = item["number"]
+            if not any(u["key"] == repo.key and u["n"] == n for u in running):
+                repo.edit_labels(n, add=["agent:failed"], remove=["agent:running"])
+                log(f"{repo.name}#{n}: run ended without finishing (time limit or restart)")
+
+
+def rebase_stale_prs(repos):
+    if not BOT:
+        return
+    for repo in repos:
+        p = gh("pr", "list", "--author", BOT, "--state", "open", "--limit", "50", "--json",
+               "number,headRefName,baseRefName,labels,mergeable", repo=repo.name)
+        for pr in json.loads(p.stdout):
+            n, labels = pr["number"], {lab["name"] for lab in pr["labels"]}
+            if "agent:running" in labels:
+                continue
+            cmp = api(f"repos/{repo.name}/compare/{pr['baseRefName']}...{pr['headRefName']}",
+                      check=False) or {}
+            behind = cmp.get("behind_by", 0)
+            if behind == 0:
+                if "needs-rebase" in labels:
+                    repo.edit_labels(n, remove=["needs-rebase"])
+                continue
+            ok = pr["mergeable"] != "CONFLICTING" and gh(
+                "pr", "update-branch", str(n), "--rebase", repo=repo.name,
+                check=False).returncode == 0
+            if ok:
+                log(f"{repo.name}#{n}: rebased onto {pr['baseRefName']} ({behind} behind)")
+                if "needs-rebase" in labels:
+                    repo.edit_labels(n, remove=["needs-rebase"])
+            elif "needs-rebase" not in labels:
+                repo.edit_labels(n, add=["needs-rebase"])
+                log(f"{repo.name}#{n}: behind {pr['baseRefName']} and conflicts: needs-rebase")
+
+
+def tick():
+    STATE.mkdir(parents=True, exist_ok=True)
+    lock = open(STATE / "lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        log("another tick is running")
+        return 0
+    repos = [Repo(c) for c in CONFIG["repos"]]
+    for step in (lambda: [r.ensure_labels() for r in repos],
+                 lambda: read_notifications(repos),
+                 lambda: reap_stale(repos),
+                 lambda: start_queued(repos),
+                 lambda: rebase_stale_prs(repos)):
+        try:
+            step()
+        except (RuntimeError, subprocess.CalledProcessError) as e:
+            log(f"error: {e}")
+    return 0
+
+
+def run_one(clone, name, n, cli, slot, model, effort):
+    """Inside the unit: run agent-issue, then settle the labels."""
+    cmd = [str(AGENT_ISSUE), f"--{cli}", "--headless", "--slot", slot]
+    if model:
+        cmd += ["--model", model]
+    if effort:
+        cmd += ["--effort", effort]
+    code = subprocess.run(cmd + [n, clone]).returncode
+    edit_labels(name, n, add=["agent:failed"] if code not in (0, 3) else [],
+                remove=["agent:running"])
+    log(f"{name}#{n}: agent-issue exited with {code}")
+    return code
+
+
+def status():
+    repos = [Repo(c) for c in CONFIG["repos"]]
+    for u in active_units():
+        log(f"running: slot {u['slot']} {u['cli']} {u['key']}#{u['n']}")
+    for repo in repos:
+        for label in ("agent:go", "agent:failed", "needs-rebase"):
+            for item in repo.labelled(label):
+                log(f"{label}: {repo.name}#{item['number']}")
+    return 0
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    if sys.argv[1] == "tick":
+        return tick()
+    if sys.argv[1] == "status":
+        return status()
+    if sys.argv[1] == "exec" and len(sys.argv) == 9:
+        return run_one(*sys.argv[2:])
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+{% endraw %}

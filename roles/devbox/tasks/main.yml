@@ -414,3 +414,59 @@
         dest: "/home/{{ devbox_user }}/.local/bin/agent-issue"
         mode: "0755"
       when: devbox_agent_issue | bool
+
+- name: Agent runner
+  when:
+    - devbox_agent_issue | bool
+    - devbox_agent_runner | bool
+  block:
+    - name: Keep the user's services running without a login (agent runner)
+      ansible.builtin.command:
+        cmd: loginctl enable-linger {{ devbox_user }}
+        creates: /var/lib/systemd/linger/{{ devbox_user }}
+
+    - name: Read the user's ID (agent runner)
+      ansible.builtin.command: id -u {{ devbox_user }}
+      register: devbox_runner_uid
+      changed_when: false
+      check_mode: false
+
+    - name: Create the user's systemd unit directory
+      ansible.builtin.file:
+        path: "/home/{{ devbox_user }}/.config/systemd/user"
+        state: directory
+        mode: "0755"
+      become: true
+      become_user: "{{ devbox_user }}"
+
+    - name: Install agent-runner
+      ansible.builtin.template:
+        src: agent-runner.j2
+        dest: "/home/{{ devbox_user }}/.local/bin/agent-runner"
+        mode: "0755"
+      become: true
+      become_user: "{{ devbox_user }}"
+
+    - name: Install the agent-runner service and timer
+      ansible.builtin.template:
+        src: "agent-runner.{{ item }}.j2"
+        dest: "/home/{{ devbox_user }}/.config/systemd/user/agent-runner.{{ item }}"
+        mode: "0644"
+      loop: [service, timer]
+      become: true
+      become_user: "{{ devbox_user }}"
+      register: devbox_runner_units
+
+    - name: Start the agent-runner timer
+      ansible.builtin.systemd_service:
+        name: agent-runner.timer
+        scope: user
+        enabled: true
+        state: started
+        daemon_reload: "{{ devbox_runner_units is changed }}"
+      become: true
+      become_user: "{{ devbox_user }}"
+      environment:
+        XDG_RUNTIME_DIR: /run/user/{{ devbox_runner_uid.stdout }}
+      # The unit files don't exist yet in a first check run.
+      ignore_errors: "{{ ansible_check_mode }}"

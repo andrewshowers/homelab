@@ -136,3 +136,32 @@ devbox_agent_coauthor: ""
 # GitHub logins asked to review each PR after a run (the request notifies
 # them; it's sent again after every refine run). Empty asks no one.
 devbox_agent_reviewers: []
+
+# agent-runner: a user timer that starts agent-issue runs from GitHub.
+# Triggers (from people with write access): an issue assigned to
+# devbox_agent_runner_bot, a comment starting with @<bot>, or the label
+# agent:go. Labels show the state (agent:running, agent:failed) and pick
+# the agent (agent:claude, agent:codex, model:<alias>, effort:<level>).
+# Needs devbox_agent_issue. Off by default.
+devbox_agent_runner: false
+# Clones (paths under the home) it watches; their origin names the repo.
+devbox_agent_runner_repos: []
+# The GitHub account the devbox's gh is logged in as. Empty turns off the
+# assignment and @mention triggers and the stale-PR rebase.
+devbox_agent_runner_bot: ""
+# How many runs of each CLI at once.
+devbox_agent_runner_slots:
+  claude: 1
+  codex: 1
+devbox_agent_runner_default_cli: codex
+# Labels model:<alias> map to a CLI and model.
+devbox_agent_runner_models: {}
+devbox_agent_runner_interval: 2min
+devbox_agent_runner_timeout_min: 60
+devbox_agent_runner_config:
+  repos: "{{ devbox_agent_runner_repos }}"
+  bot: "{{ devbox_agent_runner_bot }}"
+  slots: "{{ devbox_agent_runner_slots }}"
+  default_cli: "{{ devbox_agent_runner_default_cli }}"
+  models: "{{ devbox_agent_runner_models }}"
+  timeout_min: "{{ devbox_agent_runner_timeout_min | int }}"
