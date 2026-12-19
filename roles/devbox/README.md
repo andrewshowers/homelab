@@ -40,6 +40,7 @@ Tested on Debian 13 (genericcloud image).
 | `devbox_agent_port_base` | `41000` | Run slot N may use ports base + 100·N to base + 100·N + 99 for local servers |
 | `devbox_agent_coauthor` | `""` | `Name <noreply address>` for the `Co-authored-by` trailer; empty leaves it out |
 | `devbox_agent_reviewers` | `[]` | GitHub logins asked to review the PR after each run (a new request, so a new notification, after every refine run) |
+| `devbox_agent_defaults` | `{}` | Model and effort per CLI when a run names none (`{claude: {model: …, effort: medium}}`); unlisted CLIs use their own default |
 | `devbox_agent_runner` | `false` | Installs `agent-runner` and a user timer that starts `agent-issue` runs from GitHub: issues assigned to the bot, comments starting with `@bot`, or the label `agent:go` (from people with write access). See [docs/agent-workflow.md](../../docs/agent-workflow.md) |
 | `devbox_agent_runner_repos` | `[]` | Clones (under the home) it watches |
 | `devbox_agent_runner_bot` | `""` | The bot account the devbox's `gh` is logged in as; empty turns off the assignment and mention triggers and the stale-PR rebase |

@@ -31,6 +31,9 @@ PORT_SPAN = 100
 COAUTHOR = {{ devbox_agent_coauthor | to_json }}
 PLAYWRIGHT_VERSION = {{ devbox_playwright_version | to_json }}
 REVIEWERS = {{ devbox_agent_reviewers | to_json }}
+# Model and effort per CLI when no --model/--effort is given; a CLI not
+# listed uses its own configured default.
+DEFAULTS = {{ devbox_agent_defaults | to_json }}
 {% raw %}
 import argparse
 import json
@@ -393,6 +396,9 @@ def main():
     ap.add_argument("repo_dir", nargs="?", default=".")
     a = ap.parse_args()
     cli = a.cli or "codex"
+    pinned = DEFAULTS.get(cli, {})
+    a.model = a.model or pinned.get("model")
+    a.effort = a.effort or pinned.get("effort")
     model = a.model or default_model(cli)
     dry = a.dry_run
 

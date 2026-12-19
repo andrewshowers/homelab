@@ -133,6 +133,10 @@ devbox_agent_port_base: 41000
 # commits as Co-authored-by. Empty leaves it out (an Agent: trailer naming
 # the CLI and model is added either way).
 devbox_agent_coauthor: ""
+# Model and effort per CLI (claude, codex) when a run names none, e.g.
+# {claude: {model: NAME, effort: medium}}. A CLI not listed uses its own
+# configured default.
+devbox_agent_defaults: {}
 # GitHub logins asked to review each PR after a run (the request notifies
 # them; it's sent again after every refine run). Empty asks no one.
 devbox_agent_reviewers: []
