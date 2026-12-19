@@ -66,6 +66,13 @@ devbox_claude_settings:
   permissions:
     deny:
       - "Bash(gh pr merge:*)"
+      # A person decides when a PR is ready, and issues and labels are the
+      # person's (labels start agent runs).
+      - "Bash(gh pr ready:*)"
+      - "Bash(gh issue edit:*)"
+      - "Bash(gh issue comment:*)"
+      - "Bash(gh issue close:*)"
+      - "Bash(gh label:*)"
 
 # Codex command rules (Starlark prefix_rule), written to
 # ~/.codex/rules/devbox.rules. Codex appends approvals the user grants to
@@ -83,6 +90,22 @@ devbox_codex_rules: |
       decision = "forbidden",
       justification = "Git hooks must run; push without --no-verify.",
   )
+  # A person decides when a PR is ready; issues and labels are theirs.
+  prefix_rule(
+      pattern = ["gh", "pr", "ready"],
+      decision = "forbidden",
+      justification = "Leave draft/ready state to the reviewer.",
+  )
+  prefix_rule(
+      pattern = ["gh", "issue", ["edit", "comment", "close"]],
+      decision = "forbidden",
+      justification = "Agents read issues; a person changes them.",
+  )
+  prefix_rule(
+      pattern = ["gh", "label"],
+      decision = "forbidden",
+      justification = "Labels start agent runs; a person sets them.",
+  )
 
 # Top-level keys set in ~/.codex/config.toml (TOML values, as strings).
 # Codex reads AGENTS.md; the repos here keep their rules in CLAUDE.md.
@@ -98,5 +121,15 @@ devbox_push_guard_branches:
   - master
 
 # agent-issue (in ~/.local/bin): start Codex or Claude Code unattended on a
-# GitHub issue, ending in a pull request.
+# GitHub issue (a new run, ending in a pull request) or on a pull request (a
+# refine run, addressing review feedback). Each run works in its own
+# worktree under ~/agents/. With it, the guarded clones also get a
+# commit-msg hook adding attribution trailers to commits made during a run.
 devbox_agent_issue: true
+# First of the ports a run may use for local servers: run slot N gets
+# base + 100*N to base + 100*N + 99.
+devbox_agent_port_base: 41000
+# "Name <noreply address>" of the account agents work as, added to their
+# commits as Co-authored-by. Empty leaves it out (an Agent: trailer naming
+# the CLI and model is added either way).
+devbox_agent_coauthor: ""

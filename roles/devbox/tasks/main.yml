@@ -396,6 +396,18 @@
         label: "{{ item.item }}"
       when: item.stat.isdir | default(false)
 
+    - name: Install the agent commit-msg hook
+      ansible.builtin.template:
+        src: commit-msg.j2
+        dest: "{{ item.stat.path }}/hooks/commit-msg"
+        mode: "0755"
+      loop: "{{ devbox_push_guard_stat.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when:
+        - devbox_agent_issue | bool
+        - item.stat.isdir | default(false)
+
     - name: Install agent-issue
       ansible.builtin.template:
         src: agent-issue.j2

@@ -1,0 +1,12 @@
+#!/bin/sh
+# {{ ansible_managed }}
+# Attribution trailers on commits made during an agent-issue run (it sets
+# AGENT_CLI); commits made by hand are left alone.
+[ -n "${AGENT_CLI:-}" ] || exit 0
+msg="$1"
+set --
+if [ -n "${AGENT_COAUTHOR:-}" ]; then
+  set -- --trailer "Co-authored-by: $AGENT_COAUTHOR"
+fi
+exec git interpret-trailers --in-place --if-exists addIfDifferent "$@" \
+  --trailer "Agent: $AGENT_CLI/${AGENT_MODEL:-default}" "$msg"

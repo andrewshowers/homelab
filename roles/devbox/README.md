@@ -35,8 +35,10 @@ Tested on Debian 13 (genericcloud image).
 | `devbox_git_name` / `devbox_git_email` | `""` | Global git identity for `devbox_user`. Empty leaves it unset |
 | `devbox_claude_settings` | attribution off, deny `gh pr merge` | Merged into `~/.claude/settings.json`; other keys kept, lists unioned |
 | `devbox_codex_config` | `project_doc_fallback_filenames` | Top-level keys in `~/.codex/config.toml` (values are TOML) |
-| `devbox_push_guard_repos` | `[]` | Clones (under the home) that get a pre-push hook refusing pushes to `devbox_push_guard_branches` (`main`, `master`); missing clones are skipped. It replaces any existing pre-push hook |
-| `devbox_agent_issue` | `true` | Installs `agent-issue [--claude] [--model NAME] [--dry-run] ISSUE [REPO_DIR]`: Codex (or Claude Code) works an issue unattended and opens a PR |
+| `devbox_push_guard_repos` | `[]` | Clones (under the home) that get a pre-push hook refusing pushes to `devbox_push_guard_branches` (`main`, `master`); missing clones are skipped. It replaces any existing pre-push hook (and, with `devbox_agent_issue`, commit-msg hook) |
+| `devbox_agent_issue` | `true` | Installs `agent-issue [--claude] [--model NAME] [--effort LEVEL] [--slot N] [--headless] [--dry-run] NUMBER [REPO_DIR]`. On an issue, Codex (or Claude Code) works it unattended in its own worktree under `~/agents/` and opens a PR; branches of the issue's closed PRs are deleted first. On a PR (or an issue with an open PR) it runs a refine pass: rebase onto the base if clean, then address feedback since the agent's last marked summary and unresolved threads. Only text from people with write access reaches the agent. Also installs a `commit-msg` hook in the guarded clones that adds `Co-authored-by` and `Agent: <cli>/<model>` trailers to commits made during a run |
+| `devbox_agent_port_base` | `41000` | Run slot N may use ports base + 100·N to base + 100·N + 99 for local servers |
+| `devbox_agent_coauthor` | `""` | `Name <noreply address>` for the `Co-authored-by` trailer; empty leaves it out |
 | `devbox_codex_rules` | forbid `gh pr merge`, `git push --no-verify` | Codex prefix rules in `~/.codex/rules/devbox.rules` (Codex's own `default.rules` is left alone) |
 
 Logins (Claude Code, Codex, `gh`) are interactive and stay manual.
