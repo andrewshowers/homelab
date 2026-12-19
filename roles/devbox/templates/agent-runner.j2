@@ -115,6 +115,11 @@ class Repo:
     def edit_labels(self, n, add=(), remove=()):
         edit_labels(self.name, n, add, remove)
 
+    def has_label(self, n, label):
+        """Fresh from the issues API: the lists can lag by seconds."""
+        it = api(f"repos/{self.name}/issues/{n}", check=False) or {}
+        return label in {lab["name"] for lab in it.get("labels", [])}
+
     def ensure_labels(self):
         done = STATE / f"labels-{self.key}"
         want = sorted(LABELS)
@@ -290,6 +295,8 @@ def start_queued(repos):
             n = item["number"]
             if any(u["key"] == repo.key and u["n"] == n for u in running):
                 continue  # already running; agent:go stays for one more pass
+            if (repo.name, n) not in QUEUED and not repo.has_label(n, "agent:go"):
+                continue  # the list lagged: it was started already
             cli, model, effort = choose_agent(repo, item)
             busy = sum(1 for u in running if u["cli"] == cli)
             free = [s for s in range(total) if s not in {u["slot"] for u in running}]
@@ -321,7 +328,8 @@ def reap_stale(repos):
     for repo in repos:
         for item in repo.labelled("agent:running"):
             n = item["number"]
-            if not any(u["key"] == repo.key and u["n"] == n for u in running):
+            if not any(u["key"] == repo.key and u["n"] == n for u in running) \
+                    and repo.has_label(n, "agent:running"):
                 repo.edit_labels(n, add=["agent:failed"], remove=["agent:running"])
                 log(f"{repo.name}#{n}: run ended without finishing (time limit or restart)")
 
