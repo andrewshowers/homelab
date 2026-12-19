@@ -152,6 +152,9 @@ def has_eyes(path):
     return any((r.get("user") or {}).get("login") == BOT for r in reactions)
 
 
+QUEUED = {}  # (repo, number) -> item, queued this tick (lists can lag)
+
+
 def queue(repo, n, why):
     it = api(f"repos/{repo.name}/issues/{n}")
     labels = {lab["name"] for lab in it["labels"]}
@@ -160,6 +163,9 @@ def queue(repo, n, why):
     if "agent:go" not in labels:
         repo.edit_labels(n, add=["agent:go"], remove=["agent:failed"])
         log(f"{repo.name}#{n}: queued ({why})")
+    QUEUED[(repo.name, n)] = dict(number=n, createdAt=it["created_at"],
+                                  kind="pr" if "pull_request" in it else "issue",
+                                  labels=(labels - {"agent:failed"}) | {"agent:go"})
 
 
 def iso(t):
@@ -276,7 +282,11 @@ def start_queued(repos):
     running = active_units()
     total = sum(CONFIG["slots"].values())
     for repo in repos:
-        for item in repo.labelled("agent:go"):
+        items = repo.labelled("agent:go")
+        listed = {it["number"] for it in items}
+        items += [it for (name, n), it in QUEUED.items()
+                  if name == repo.name and n not in listed]
+        for item in items:
             n = item["number"]
             if any(u["key"] == repo.key and u["n"] == n for u in running):
                 continue  # already running; agent:go stays for one more pass
@@ -373,7 +383,26 @@ def run_one(clone, name, n, cli, slot, model, effort):
         cmd += ["--model", model]
     if effort:
         cmd += ["--effort", effort]
-    code = subprocess.run(cmd + [n, clone]).returncode
+    STATE.mkdir(parents=True, exist_ok=True)
+    result_file = STATE / f"result-{name.replace('/', '_')}-{n}"
+    result_file.unlink(missing_ok=True)
+    code = subprocess.run(cmd + [n, clone],
+                          env=dict(os.environ, AGENT_RESULT_FILE=str(result_file))).returncode
+    reason = result_file.read_text().strip() if result_file.exists() else ""
+    result_file.unlink(missing_ok=True)
+    # Say why on the item when the run did nothing or failed, so a trigger
+    # never ends in silence. (Comments from the bot are never feedback.)
+    unit = os.environ.get("INVOCATION_ID") and f"agent-{slot}-{cli}-*-{n}"
+    if code == 3:
+        note = f"Nothing to do: {reason or 'see the devbox log.'}"
+    elif code != 0:
+        note = (f"The run failed{': ' + reason if reason else ''}. "
+                f"Log on the devbox: `journalctl --user -u '{unit or 'agent-*'}'`")
+    else:
+        note = ""
+    if note:
+        gh("api", "-X", "POST", f"repos/{name}/issues/{n}/comments",
+           "-f", f"body=<!-- agent-runner -->\n{note}", check=False)
     edit_labels(name, n, add=["agent:failed"] if code not in (0, 3) else [],
                 remove=["agent:running"])
     log(f"{name}#{n}: agent-issue exited with {code}")

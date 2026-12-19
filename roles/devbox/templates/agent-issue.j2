@@ -46,7 +46,15 @@ MARKER_RE = re.compile(r"<!-- agent run=\S+")
 
 def die(msg, code=1):
     print(f"agent-issue: {msg}", file=sys.stderr)
+    result(msg)
     sys.exit(code)
+
+
+def result(msg):
+    """One line for the runner to report on the issue or PR."""
+    path = os.environ.get("AGENT_RESULT_FILE")
+    if path:
+        Path(path).write_text(msg + "\n")
 
 
 def say(msg):
@@ -81,9 +89,12 @@ class Trust:
 
     def __init__(self, repo, cwd):
         self.repo, self.cwd, self.cache = repo, cwd, {}
+        # The account gh works as (the agents' own): never a reviewer.
+        self.me = run(["gh", "api", "user", "--jq", ".login"], cwd=cwd,
+                      check=False).stdout.strip()
 
     def __call__(self, login):
-        if not login:
+        if not login or login == self.me:
             return False
         if login not in self.cache:
             p = run(["gh", "api", f"repos/{self.repo}/collaborators/{login}/permission",
@@ -450,6 +461,16 @@ def main():
             die(f"PR #{n} comes from a fork; not running on it.")
         branch, pr_base = pr["headRefName"], pr["baseRefName"]
         cutoff, count, feedback = refine_feedback(pr, trust)
+        # Comments on the linked issues after the cutoff are feedback too
+        # (someone may answer on the issue rather than the PR).
+        for ref in pr["closingIssuesReferences"]["nodes"]:
+            linked = gh_json(["issue", "view", str(ref["number"]), "--json", "comments"], base)
+            for c in linked["comments"]:
+                if (c["createdAt"] > cutoff and trust(login_of(c))
+                        and not MARKER_RE.search(c["body"])):
+                    feedback += (f"### Comment on issue #{ref['number']}, {c['createdAt']}"
+                                 f"\n\n{c['body'].strip()}\n\n")
+                    count += 1
         if count == 0 and not pr["isDraft"]:
             die(f"PR #{n} has no feedback since the agent's last summary "
                 f"({cutoff}) and isn't a draft; nothing to do.", 3)
