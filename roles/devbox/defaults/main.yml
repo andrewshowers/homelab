@@ -88,3 +88,15 @@ devbox_codex_rules: |
 # Codex reads AGENTS.md; the repos here keep their rules in CLAUDE.md.
 devbox_codex_config:
   project_doc_fallback_filenames: '["CLAUDE.md"]'
+
+# Clones (paths under the user's home) that get a pre-push hook refusing
+# pushes to devbox_push_guard_branches. The forge's branch rules are the
+# real guard; this is a backup. A clone that doesn't exist yet is skipped.
+devbox_push_guard_repos: []
+devbox_push_guard_branches:
+  - main
+  - master
+
+# agent-issue (in ~/.local/bin): start Codex or Claude Code unattended on a
+# GitHub issue, ending in a pull request.
+devbox_agent_issue: true

@@ -379,3 +379,26 @@
       loop_control:
         label: "{{ item.key }}"
       when: devbox_install_codex | bool
+
+    - name: Check which guarded clones exist
+      ansible.builtin.stat:
+        path: "/home/{{ devbox_user }}/{{ item }}/.git"
+      loop: "{{ devbox_push_guard_repos }}"
+      register: devbox_push_guard_stat
+
+    - name: Install the pre-push guard
+      ansible.builtin.template:
+        src: pre-push.j2
+        dest: "{{ item.stat.path }}/hooks/pre-push"
+        mode: "0755"
+      loop: "{{ devbox_push_guard_stat.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.stat.isdir | default(false)
+
+    - name: Install agent-issue
+      ansible.builtin.template:
+        src: agent-issue.j2
+        dest: "/home/{{ devbox_user }}/.local/bin/agent-issue"
+        mode: "0755"
+      when: devbox_agent_issue | bool

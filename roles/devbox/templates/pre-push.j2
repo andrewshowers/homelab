@@ -1,0 +1,16 @@
+#!/bin/sh
+# {{ ansible_managed }}
+# Refuses pushes to the protected branches. Agents push feature branches and
+# open pull requests; a person merges. The forge's branch rules are the real
+# guard; this catches a mistake before it leaves the machine.
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+{% for b in devbox_push_guard_branches %}
+    refs/heads/{{ b }}) branch={{ b }} ;;
+{% endfor %}
+    *) continue ;;
+  esac
+  echo "pre-push: refusing to push to $branch. Push a feature branch and open a PR." >&2
+  exit 1
+done
+exit 0
