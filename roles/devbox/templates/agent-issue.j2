@@ -63,6 +63,8 @@ Workflow:
    Put them on a separate orphan branch, pr-assets/issue-$issue, holding only
    the PNGs, push it, and embed them in the PR with URLs like
    https://github.com/$repo/blob/pr-assets/issue-$issue/<file>.png?raw=true
+   (keep that link form: a workflow finds it and deletes the branch when
+   the PR closes).
 5. Push the branch and open the PR against $default with gh pr create.
    Never push to $default and never merge.
 
@@ -73,7 +75,6 @@ The PR description:
 - **How I tested it**: commands run and results.
 - **Decisions and open questions**: what you chose without asking, and what
   to look at closely.
-- **Before merging**: delete the pr-assets/issue-$issue branch (if any).
 - Last line: Closes #$issue
 
 If you get stuck on something you can't resolve, push what you have and
