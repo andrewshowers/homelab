@@ -52,11 +52,19 @@ A mention only counts at the start of a comment, so quoting or mentioning
 the bot in passing does nothing. The bot reacts 👀 when it has seen one.
 A review's summary text doesn't count; use a comment.
 
+Words right after the mention choose the run: an agent (`claude`,
+`codex`), a model alias, an effort level (`low` to `xhigh`), in any order,
+e.g. `@BOT codex high add the export endpoint`. Reading stops at the first
+other word. They set the matching labels, replacing the item's earlier
+agent, model or effort labels, so later runs on it keep the choice. A model
+alias wins over an agent word, since the alias names its agent.
+
 From a terminal:
 
 ```sh
 gh issue edit 12 --add-assignee BOT
 gh pr comment 15 --body "@BOT rename the helper and add a test for the empty case"
+gh issue comment 12 --body "@BOT codex high start on this"
 gh issue edit 12 --add-label agent:go
 ```
 
@@ -68,9 +76,9 @@ gh issue edit 12 --add-label agent:go
 | `agent:running` | runner | A run is in progress |
 | `agent:failed` | runner | The run failed or timed out; a comment says why |
 | `needs-rebase` | runner | The bot's PR is behind its base and doesn't rebase cleanly |
-| `agent:claude`, `agent:codex` | person | Which agent |
-| `model:<alias>` | person | Which model (aliases set in the role) |
-| `effort:high`, `effort:xhigh` | person | Reasoning effort |
+| `agent:claude`, `agent:codex` | person or mention | Which agent |
+| `model:<alias>` | person or mention | Which model (aliases set in the role) |
+| `effort:low` … `effort:xhigh` | person or mention | Reasoning effort |
 
 Without agent labels, a PR keeps the agent and model of its last run, and
 anything else uses the role's default.

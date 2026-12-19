@@ -10,7 +10,10 @@ Triggers, accepted only from people with write access to the repo:
 - an issue assigned to the bot account: a new run;
 - a comment on an issue or PR (or an inline review comment, or a new
   issue's description) that starts with @<bot>: a run on that item; on a
-  PR, the comment is the feedback. A review's summary text doesn't count;
+  PR, the comment is the feedback. A review's summary text doesn't count.
+  Words right after the mention can choose the run: an agent (claude,
+  codex), a model alias, an effort level, e.g. "@<bot> codex high ...".
+  They set the matching labels, replacing the item's earlier choice;
 - the label agent:go, added by hand.
 The tick turns the first two into agent:go (and reacts with eyes to the
 comment), so the queue is every open issue and PR labelled agent:go.
@@ -56,7 +59,7 @@ LABELS = {
 }
 for alias in CONFIG["models"]:
     LABELS[f"model:{alias}"] = ("bfd4f2", f"Run with model {alias}")
-for level in ("high", "xhigh"):
+for level in EFFORTS:
     LABELS[f"effort:{level}"] = ("bfd4f2", f"Run with {level} reasoning effort")
 
 
@@ -152,6 +155,39 @@ def leading_mention(body):
     return bool(BOT) and re.match(rf"\s*@{re.escape(BOT)}\b", body or "", re.I) is not None
 
 
+def mention_choice(body):
+    """Labels chosen by the words right after a leading mention.
+
+    "@bot codex high fix the test" -> {"agent:codex", "effort:high"}.
+    Reading stops at the first other word, so prose is left alone.
+    """
+    rest = re.sub(rf"^\s*@{re.escape(BOT)}\b", "", body or "", flags=re.I)
+    chosen = set()
+    for word in rest.split():
+        w = word.strip(",.:;!").lower()
+        if w in ("claude", "codex"):
+            chosen.add(f"agent:{w}")
+        elif w in CONFIG["models"]:
+            chosen.add(f"model:{w}")
+        elif w in EFFORTS:
+            chosen.add(f"effort:{w}")
+        else:
+            break
+    if any(c.startswith("model:") for c in chosen):
+        chosen = {c for c in chosen if not c.startswith("agent:")}
+    return chosen
+
+
+def choice_labels(labels, chosen):
+    """Labels to add and remove so that chosen replaces the earlier choice."""
+    groups = [("agent:claude", "agent:codex", "model:"), ("effort:",)]
+    remove = set()
+    for group in groups:
+        if any(c.startswith(group) for c in chosen):
+            remove |= {lab for lab in labels if lab.startswith(group)} - chosen
+    return chosen - labels, remove
+
+
 def has_eyes(path):
     reactions = api(f"{path}/reactions?content=eyes&per_page=100", check=False) or []
     return any((r.get("user") or {}).get("login") == BOT for r in reactions)
@@ -160,17 +196,26 @@ def has_eyes(path):
 QUEUED = {}  # (repo, number) -> item, queued this tick (lists can lag)
 
 
-def queue(repo, n, why):
+def queue(repo, n, why, chosen=()):
     it = api(f"repos/{repo.name}/issues/{n}")
     labels = {lab["name"] for lab in it["labels"]}
     if it["state"] != "open":
         return
+    add, remove = choice_labels(labels, set(chosen))
     if "agent:go" not in labels:
-        repo.edit_labels(n, add=["agent:go"], remove=["agent:failed"])
-        log(f"{repo.name}#{n}: queued ({why})")
+        add.add("agent:go")
+    if "agent:failed" in labels:
+        remove.add("agent:failed")
+    if add or remove:
+        repo.edit_labels(n, add=sorted(add), remove=sorted(remove))
+    if "agent:go" in add:
+        log(f"{repo.name}#{n}: queued ({why})"
+            + (f" with {', '.join(sorted(chosen))}" if chosen else ""))
+    elif add - {"agent:go"} or remove - {"agent:failed"}:
+        log(f"{repo.name}#{n}: now {', '.join(sorted(chosen))} ({why})")
     QUEUED[(repo.name, n)] = dict(number=n, createdAt=it["created_at"],
                                   kind="pr" if "pull_request" in it else "issue",
-                                  labels=(labels - {"agent:failed"}) | {"agent:go"})
+                                  labels=(labels - remove) | add)
 
 
 def iso(t):
@@ -211,19 +256,20 @@ def scan_repo(repo):
     for c in api_list(f"{base}/issues/comments?since={since}&per_page=100"):
         if leading_mention(c["body"]):
             found.append((c["user"]["login"], int(c["issue_url"].rsplit("/", 1)[1]),
-                          f"{base}/issues/comments/{c['id']}"))
+                          f"{base}/issues/comments/{c['id']}", c["body"]))
     for c in api_list(f"{base}/pulls/comments?since={since}&per_page=100"):
         if leading_mention(c["body"]):
             found.append((c["user"]["login"], int(c["pull_request_url"].rsplit("/", 1)[1]),
-                          f"{base}/pulls/comments/{c['id']}"))
+                          f"{base}/pulls/comments/{c['id']}", c["body"]))
     for it in api_list(f"{base}/issues?state=open&since={since}&per_page=100"):
         if it["created_at"] >= since and leading_mention(it.get("body")):
-            found.append((it["user"]["login"], it["number"], f"{base}/issues/{it['number']}"))
-    for login, n, path in found:
+            found.append((it["user"]["login"], it["number"], f"{base}/issues/{it['number']}",
+                          it.get("body")))
+    for login, n, path, body in found:
         if not repo.trusted(login) or has_eyes(path):
             continue
         gh("api", "-X", "POST", f"{path}/reactions", "-f", "content=eyes", check=False)
-        queue(repo, n, f"mentioned by {login}")
+        queue(repo, n, f"mentioned by {login}", mention_choice(body))
 
     state_file.write_text(json.dumps({"since": now, "assignments": sorted(seen)}))
 
