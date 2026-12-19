@@ -8,8 +8,9 @@
 
 Triggers, accepted only from people with write access to the repo:
 - an issue assigned to the bot account: a new run;
-- a comment (on an issue or PR, or a review) that starts with @<bot>:
-  a run on that item; on a PR, the comment is the feedback;
+- a comment on an issue or PR (or an inline review comment, or a new
+  issue's description) that starts with @<bot>: a run on that item; on a
+  PR, the comment is the feedback. A review's summary text doesn't count;
 - the label agent:go, added by hand.
 The tick turns the first two into agent:go (and reacts with eyes to the
 comment), so the queue is every open issue and PR labelled agent:go.
@@ -34,6 +35,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -160,57 +162,69 @@ def queue(repo, n, why):
         log(f"{repo.name}#{n}: queued ({why})")
 
 
-def read_notifications(repos):
-    """Turn the bot's assignments and leading @mentions into agent:go."""
+def iso(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+
+def scan_repo(repo):
+    """Turn assignments to the bot and leading @mentions into agent:go.
+
+    Asks GitHub directly each tick (no notifications): open issues
+    assigned to the bot, and comments and issues changed since the last
+    scan. Assignments are remembered by event id, mentions by the bot's
+    eyes reaction, so nothing is queued twice.
+    """
+    state_file = STATE / f"scan-{repo.key}.json"
+    st = json.loads(state_file.read_text()) if state_file.exists() else {}
+    now = time.time()
+    since = iso(st.get("since", now - 900) - 120)  # overlap: reactions dedupe
+    seen = set(st.get("assignments", []))
+    base = f"repos/{repo.name}"
+
+    # Assignments. The event's assigner did it (its actor is the assignee).
+    p = gh("issue", "list", "--assignee", BOT, "--state", "open", "--limit", "100",
+           "--json", "number", repo=repo.name)
+    for it in json.loads(p.stdout):
+        n = it["number"]
+        events = [e for e in api_list(f"{base}/issues/{n}/events?per_page=100")
+                  if e["event"] == "assigned"
+                  and (e.get("assignee") or {}).get("login") == BOT]
+        if events and events[-1]["id"] not in seen:
+            who = (events[-1].get("assigner") or {}).get("login")
+            seen.add(events[-1]["id"])
+            if repo.trusted(who):
+                queue(repo, n, f"assigned by {who}")
+
+    # Leading @mentions: comments, inline review comments, new issue bodies.
+    found = []
+    for c in api_list(f"{base}/issues/comments?since={since}&per_page=100"):
+        if leading_mention(c["body"]):
+            found.append((c["user"]["login"], int(c["issue_url"].rsplit("/", 1)[1]),
+                          f"{base}/issues/comments/{c['id']}"))
+    for c in api_list(f"{base}/pulls/comments?since={since}&per_page=100"):
+        if leading_mention(c["body"]):
+            found.append((c["user"]["login"], int(c["pull_request_url"].rsplit("/", 1)[1]),
+                          f"{base}/pulls/comments/{c['id']}"))
+    for it in api_list(f"{base}/issues?state=open&since={since}&per_page=100"):
+        if it["created_at"] >= since and leading_mention(it.get("body")):
+            found.append((it["user"]["login"], it["number"], f"{base}/issues/{it['number']}"))
+    for login, n, path in found:
+        if not repo.trusted(login) or has_eyes(path):
+            continue
+        gh("api", "-X", "POST", f"{path}/reactions", "-f", "content=eyes", check=False)
+        queue(repo, n, f"mentioned by {login}")
+
+    state_file.write_text(json.dumps({"since": now, "assignments": sorted(seen)}))
+
+
+def scan(repos):
     if not BOT:
         return
-    by_name = {r.name: r for r in repos}
-    for t in api_list("notifications?per_page=50"):
-        repo = by_name.get(t["repository"]["full_name"])
-        url = (t["subject"] or {}).get("url") or ""
-        m = re.search(r"/(issues|pulls)/(\d+)$", url)
-        if repo and m:
-            n, since = int(m.group(2)), t.get("last_read_at") or ""
-            try:
-                handle_thread(repo, n, m.group(1) == "pulls", since)
-            except RuntimeError as e:
-                log(f"{repo.name}#{n}: skipped notification: {e}")
-                continue
-        gh("api", "-X", "PATCH", f"notifications/threads/{t['id']}", check=False)
-
-
-def handle_thread(repo, n, is_pr, since):
-    base = f"repos/{repo.name}"
-    issue = api(f"{base}/issues/{n}")
-    if not is_pr:
-        if BOT in [a["login"] for a in issue.get("assignees") or []]:
-            events = [e for e in api_list(f"{base}/issues/{n}/events?per_page=100")
-                      if e["event"] == "assigned"
-                      and (e.get("assignee") or {}).get("login") == BOT
-                      and e["created_at"] > since]
-            if events and repo.trusted((events[-1].get("actor") or {}).get("login")):
-                queue(repo, n, f"assigned by {events[-1]['actor']['login']}")
-    # Leading @mentions: the issue or PR body, comments, review comments, reviews.
-    found = []
-    if issue["created_at"] > since and leading_mention(issue.get("body")):
-        found.append((issue["user"]["login"], f"{base}/issues/{n}"))
-    q = f"?per_page=100&since={since}" if since else "?per_page=100"
-    for c in api_list(f"{base}/issues/{n}/comments{q}"):
-        if leading_mention(c["body"]):
-            found.append((c["user"]["login"], f"{base}/issues/comments/{c['id']}"))
-    if is_pr:
-        for c in api_list(f"{base}/pulls/{n}/comments{q}"):
-            if leading_mention(c["body"]):
-                found.append((c["user"]["login"], f"{base}/pulls/comments/{c['id']}"))
-        for r in api_list(f"{base}/pulls/{n}/reviews?per_page=100"):
-            if (r.get("submitted_at") or "") > since and leading_mention(r.get("body")):
-                found.append((r["user"]["login"], None))
-    for login, path in found:
-        if not repo.trusted(login) or (path and has_eyes(path)):
-            continue
-        if path:
-            gh("api", "-X", "POST", f"{path}/reactions", "-f", "content=eyes", check=False)
-        queue(repo, n, f"mentioned by {login}")
+    for repo in repos:
+        try:
+            scan_repo(repo)
+        except RuntimeError as e:
+            log(f"{repo.name}: scan failed: {e}")
 
 
 # --- runs -------------------------------------------------------------------
@@ -341,7 +355,7 @@ def tick():
         return 0
     repos = [Repo(c) for c in CONFIG["repos"]]
     for step in (lambda: [r.ensure_labels() for r in repos],
-                 lambda: read_notifications(repos),
+                 lambda: scan(repos),
                  lambda: reap_stale(repos),
                  lambda: start_queued(repos),
                  lambda: rebase_stale_prs(repos)):
