@@ -565,9 +565,15 @@ def main():
                  for c in after["comments"]["nodes"])
         say("summary posted." if ok else "no summary comment with this run's marker.")
         pr_done = n
-    # Ask for a review: it notifies the reviewer, again after each refine run.
+    # Ask for a review: it notifies the reviewer. A request still pending
+    # (a plain comment doesn't clear it) is removed first, or asking again
+    # would change nothing and send no notification.
     if pr_done and REVIEWERS:
-        r = run(["gh", "pr", "edit", str(pr_done), "--add-reviewer", ",".join(REVIEWERS)],
+        who = ",".join(REVIEWERS)
+        if mode == "refine":
+            run(["gh", "pr", "edit", str(pr_done), "--remove-reviewer", who],
+                cwd=base, check=False)
+        r = run(["gh", "pr", "edit", str(pr_done), "--add-reviewer", who],
                 cwd=base, check=False)
         say("review requested from " + ", ".join(REVIEWERS) if r.returncode == 0
             else f"couldn't request a review: {r.stderr.strip()}")
