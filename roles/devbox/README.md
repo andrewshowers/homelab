@@ -39,6 +39,7 @@ Tested on Debian 13 (genericcloud image).
 | `devbox_agent_issue` | `true` | Installs `agent-issue [--claude] [--model NAME] [--effort LEVEL] [--slot N] [--headless] [--dry-run] NUMBER [REPO_DIR]`. On an issue, Codex (or Claude Code) works it unattended in its own worktree under `~/agents/` and opens a PR; branches of the issue's closed PRs are deleted first. On a PR (or an issue with an open PR) it runs a refine pass: rebase onto the base if clean, then address feedback since the agent's last marked summary and unresolved threads. Only text from people with write access reaches the agent. Also installs a `commit-msg` hook in the guarded clones that adds `Co-authored-by` and `Agent: <cli>/<model>` trailers to commits made during a run |
 | `devbox_agent_port_base` | `41000` | Run slot N may use ports base + 100·N to base + 100·N + 99 for local servers |
 | `devbox_agent_coauthor` | `""` | `Name <noreply address>` for the `Co-authored-by` trailer; empty leaves it out |
+| `devbox_agent_reviewers` | `[]` | GitHub logins asked to review the PR after each run (a new request, so a new notification, after every refine run) |
 | `devbox_codex_rules` | forbid `gh pr merge`, `git push --no-verify` | Codex prefix rules in `~/.codex/rules/devbox.rules` (Codex's own `default.rules` is left alone) |
 
 Logins (Claude Code, Codex, `gh`) are interactive and stay manual.

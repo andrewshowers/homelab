@@ -30,6 +30,7 @@ PORT_BASE = {{ devbox_agent_port_base | int }}
 PORT_SPAN = 100
 COAUTHOR = {{ devbox_agent_coauthor | to_json }}
 PLAYWRIGHT_VERSION = {{ devbox_playwright_version | to_json }}
+REVIEWERS = {{ devbox_agent_reviewers | to_json }}
 {% raw %}
 import argparse
 import json
@@ -557,11 +558,19 @@ def main():
                          "--json", "number,url"], base)
         ok = bool(found)
         say(f"PR opened: {found[0]['url']}" if ok else "no PR was opened.")
+        pr_done = found[0]["number"] if ok else None
     else:
         after = pr_discussion(repo, n, base)
         ok = any(run_id in c["body"] and c["createdAt"] >= started
                  for c in after["comments"]["nodes"])
         say("summary posted." if ok else "no summary comment with this run's marker.")
+        pr_done = n
+    # Ask for a review: it notifies the reviewer, again after each refine run.
+    if pr_done and REVIEWERS:
+        r = run(["gh", "pr", "edit", str(pr_done), "--add-reviewer", ",".join(REVIEWERS)],
+                cwd=base, check=False)
+        say("review requested from " + ", ".join(REVIEWERS) if r.returncode == 0
+            else f"couldn't request a review: {r.stderr.strip()}")
 
     dirty = out(["git", "status", "--porcelain"], cwd=wt)
     run(["git", "fetch", "--quiet", "origin"], cwd=base)
