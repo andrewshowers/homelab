@@ -12,7 +12,9 @@ its sudo and joins the `docker` group, which is root-equivalent anyway.
 Claude Code and Codex are installed once and then update themselves:
 Claude Code through its native installer into `~/.local/bin`, Codex from
 npm with a per-user prefix (`~/.local`), so updates need no sudo. Debian's
-`~/.profile` puts `~/.local/bin` on `PATH` at login.
+`~/.profile` puts `~/.local/bin` on `PATH` at login. Where npm mustn't run
+(`devbox_npm_blocked`), Codex comes from its pinned release build instead
+and Playwright's system libraries through `pnpm dlx`.
 
 Tested on Debian 13 (genericcloud image).
 
@@ -30,6 +32,10 @@ Tested on Debian 13 (genericcloud image).
 | `devbox_pnpm_version` / `devbox_pnpm_sha256` | `12.30.1` / checksums per architecture (`x64`, `arm64`) | The pinned build. A repo's `packageManager` field still selects its own version |
 | `devbox_install_claude_code` | `true` | Install Claude Code for `devbox_user` |
 | `devbox_install_codex` | `true` | Install Codex for `devbox_user` |
+| `devbox_codex_source` | `npm` | `npm` (updates itself) or `release`: the static build from the GitHub release, pinned by `devbox_codex_version` / `devbox_codex_sha256` (per machine architecture), linked as `~/.local/bin/codex` |
+| `devbox_agent_npm_blocked` | `false` | Puts shims that refuse `npm` and `npx` (and point at pnpm) first on agents' `PATH`, for repos that use pnpm |
+| `devbox_npm_blocked` | `false` | Refuses npm and npx for everyone: Node's own are diverted (`dpkg-divert`) and the shims linked into `/usr/local/bin`. Needs `devbox_codex_source: release` and pnpm |
+| `devbox_npm_shim_dir` | `/usr/local/lib/devbox/npm-shim` | Where the shims live |
 | `devbox_install_rex` | `true` | Install [Rex](https://www.superlogical.com/rex/) from its apt repository (pinned above Debian's unrelated `rex` package) and a personal Rex server for `devbox_user`: socket-activated, started at boot through lingering, reached over SSH only |
 | `devbox_rex_channel` | `stable` | Rex release channel: `stable`, `preview` or `snapshot` |
 | `devbox_rex_skill` | `true` | Run `rex skill setup`, which installs Rex's skill for Claude Code |
@@ -58,4 +64,4 @@ Logins (Claude Code, Codex, `gh`) are interactive and stay manual.
 
 ## Requirements
 
-Collection `community.general` (`pipx`, `git_config`).
+Collection `community.general` (`pipx`, `git_config`, `dpkg_divert`).

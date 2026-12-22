@@ -34,6 +34,9 @@ REVIEWERS = {{ devbox_agent_reviewers | to_json }}
 # Model and effort per CLI when no --model/--effort is given; a CLI not
 # listed uses its own configured default.
 DEFAULTS = {{ devbox_agent_defaults | to_json }}
+# A directory put first on the agent's PATH (npm and npx shims that refuse
+# and point at pnpm). Empty adds nothing.
+SHIM_DIR = {{ (devbox_agent_npm_blocked | bool) | ternary(devbox_npm_shim_dir, '') | to_json }}
 {% raw %}
 import argparse
 import json
@@ -506,6 +509,8 @@ def main():
     env = dict(os.environ, TZ="UTC", AGENT_RUN_ID=run_id, AGENT_CLI=cli,
                AGENT_MODEL=model, AGENT_COAUTHOR=COAUTHOR,
                AGENT_PORT_BASE=str(port), PORT=str(port))
+    if SHIM_DIR:
+        env["PATH"] = f"{SHIM_DIR}:{env.get('PATH', '')}"
 
     # Set up the worktree.
     rebase_note = ""

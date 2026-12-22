@@ -4,6 +4,10 @@
     that:
       - devbox_user | length > 0
       - devbox_hugo_sha256[devbox_deb_arch] | default('') | length == 64
+      # With npm blocked, the role's own Node tools can't come from npm.
+      - not (devbox_npm_blocked | bool) or devbox_codex_source == 'release'
+      - not (devbox_npm_blocked | bool) or devbox_install_pnpm | bool
+      - devbox_codex_source in ['npm', 'release']
     quiet: true
 
 - name: Install base packages
@@ -125,8 +129,7 @@
     groups: docker
     append: true
 
-# --- Playwright system libraries ----------------------------------------------
-# install-deps runs apt itself; the marker makes it once per version.
+# --- User tools ---------------------------------------------------------------
 
 - name: Create the role's state directory
   ansible.builtin.file:
@@ -134,23 +137,6 @@
     state: directory
     mode: "0755"
 
-- name: Install Playwright's Chromium system libraries
-  ansible.builtin.command:
-    cmd: npx -y playwright@{{ devbox_playwright_version }} install-deps chromium
-    creates: /var/lib/devbox/playwright-deps-{{ devbox_playwright_version }}
-  environment:
-    npm_config_cache: /root/.npm
-
-- name: Record the Playwright deps version
-  ansible.builtin.file:
-    path: /var/lib/devbox/playwright-deps-{{ devbox_playwright_version }}
-    state: touch
-    modification_time: preserve
-    access_time: preserve
-    mode: "0644"
-  when: not ansible_check_mode
-
-# --- User tools ---------------------------------------------------------------
 
 - name: Set the user's npm prefix to ~/.local
   ansible.builtin.copy:
@@ -191,7 +177,54 @@
     creates: "/home/{{ devbox_user }}/.local/bin/codex"
   become: true
   become_user: "{{ devbox_user }}"
-  when: devbox_install_codex | bool
+  when:
+    - devbox_install_codex | bool
+    - devbox_codex_source == 'npm'
+
+# Or the pinned release build: one static binary, linked into ~/.local/bin.
+# It doesn't update itself; raise devbox_codex_version instead.
+- name: Codex from its release build
+  when:
+    - devbox_install_codex | bool
+    - devbox_codex_source == 'release'
+  vars:
+    devbox_codex_triple: "{{ ansible_facts.architecture }}-unknown-linux-musl"
+    devbox_codex_dir: "/home/{{ devbox_user }}/.local/share/codex/{{ devbox_codex_version }}"
+  block:
+    - name: Download Codex
+      ansible.builtin.get_url:
+        url: "https://github.com/openai/codex/releases/download/rust-v{{ devbox_codex_version }}/codex-{{ devbox_codex_triple }}.tar.gz"
+        dest: "/var/lib/devbox/codex-{{ devbox_codex_version }}-{{ devbox_codex_triple }}.tar.gz"
+        checksum: "sha256:{{ devbox_codex_sha256[ansible_facts.architecture] }}"
+        mode: "0644"
+      register: devbox_codex_tarball
+
+    - name: Create Codex's version directory
+      ansible.builtin.file:
+        path: "{{ devbox_codex_dir }}"
+        state: directory
+        owner: "{{ devbox_user }}"
+        group: "{{ devbox_user }}"
+        mode: "0755"
+
+    - name: Unpack Codex
+      ansible.builtin.unarchive:
+        src: "{{ devbox_codex_tarball.dest }}"
+        dest: "{{ devbox_codex_dir }}"
+        remote_src: true
+        owner: "{{ devbox_user }}"
+        group: "{{ devbox_user }}"
+        creates: "{{ devbox_codex_dir }}/codex-{{ devbox_codex_triple }}"
+      when: not (ansible_check_mode and devbox_codex_tarball is changed)
+
+    - name: Link Codex into ~/.local/bin
+      ansible.builtin.file:
+        src: "{{ devbox_codex_dir }}/codex-{{ devbox_codex_triple }}"
+        dest: "/home/{{ devbox_user }}/.local/bin/codex"
+        state: link
+        force: true
+        owner: "{{ devbox_user }}"
+        group: "{{ devbox_user }}"
 
 # pnpm's release names its builds x64/arm64.
 - name: Download pnpm
@@ -237,6 +270,68 @@
     owner: "{{ devbox_user }}"
     group: "{{ devbox_user }}"
   when: devbox_install_pnpm | bool
+
+# --- Playwright system libraries ----------------------------------------------
+# install-deps runs apt itself; the marker makes it once per version.
+
+# Through npx, or pnpm dlx where npm is blocked (pnpm is installed above).
+- name: Install Playwright's Chromium system libraries
+  ansible.builtin.command:
+    cmd: >-
+      {{ (devbox_npm_blocked | bool)
+         | ternary('/home/' ~ devbox_user ~ '/.local/bin/pnpm dlx', 'npx -y') }}
+      playwright@{{ devbox_playwright_version }} install-deps chromium
+    creates: /var/lib/devbox/playwright-deps-{{ devbox_playwright_version }}
+  environment:
+    npm_config_cache: /root/.npm
+
+- name: Record the Playwright deps version
+  ansible.builtin.file:
+    path: /var/lib/devbox/playwright-deps-{{ devbox_playwright_version }}
+    state: touch
+    modification_time: preserve
+    access_time: preserve
+    mode: "0644"
+  when: not ansible_check_mode
+
+# --- npm and npx refused --------------------------------------------------------
+# Shims that refuse and point at pnpm. devbox_agent_npm_blocked puts their
+# directory first on agents' PATH (agent-issue); devbox_npm_blocked also
+# diverts Node's own npm and npx away and links the shims into
+# /usr/local/bin, for machines where npm mustn't run at all.
+
+- name: Create the npm shim directory
+  ansible.builtin.file:
+    path: "{{ devbox_npm_shim_dir }}"
+    state: directory
+    mode: "0755"
+  when: devbox_npm_blocked | bool or devbox_agent_npm_blocked | bool
+
+- name: Install the npm and npx shims
+  ansible.builtin.copy:
+    dest: "{{ devbox_npm_shim_dir }}/{{ item }}"
+    content: |
+      #!/bin/sh
+      echo "{{ item }} isn't used here: use pnpm (pnpm install, pnpm run, pnpm exec, pnpm dlx)." >&2
+      exit 127
+    mode: "0755"
+  loop: [npm, npx]
+  when: devbox_npm_blocked | bool or devbox_agent_npm_blocked | bool
+
+- name: Divert Node's npm and npx
+  community.general.dpkg_divert:
+    path: "/usr/bin/{{ item }}"
+    rename: true
+  loop: [npm, npx]
+  when: devbox_npm_blocked | bool
+
+- name: Link the shims into /usr/local/bin
+  ansible.builtin.file:
+    src: "{{ devbox_npm_shim_dir }}/{{ item }}"
+    dest: "/usr/local/bin/{{ item }}"
+    state: link
+  loop: [npm, npx]
+  when: devbox_npm_blocked | bool
 
 # --- Git ----------------------------------------------------------------------
 

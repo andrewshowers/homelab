@@ -54,6 +54,23 @@ devbox_pnpm_sha256:
 # per-user prefix (~/.local), so its updates need no sudo.
 devbox_install_claude_code: true
 devbox_install_codex: true
+# npm, or release: the pinned static build from the GitHub release (per
+# architecture, checksums of the assets as downloaded), which doesn't
+# update itself. Release is required with devbox_npm_blocked.
+devbox_codex_source: npm
+devbox_codex_version: "0.179.0"
+devbox_codex_sha256:
+  x86_64: 8b465d21c85547983e2b4c789f5c05075b746fcff7cd67455b65481c78c93e74
+  aarch64: 822d7addc8c196cb61a6e34a6f5f95bbd8a60932c348784e70d6535582097a04
+
+# npm and npx refused, pointing at pnpm. devbox_agent_npm_blocked: only for
+# agents (a shim directory first on their PATH), for repos that use pnpm.
+# devbox_npm_blocked: for everyone (Node's npm and npx diverted away), for
+# machines where npm mustn't run; the role then gets its own Node tools from
+# pnpm and release builds.
+devbox_agent_npm_blocked: false
+devbox_npm_blocked: false
+devbox_npm_shim_dir: /usr/local/lib/devbox/npm-shim
 
 # Denylist for the private-strings pre-commit hooks (blog, homelab):
 # copied from the controller's private repo, and git config homelab.private
