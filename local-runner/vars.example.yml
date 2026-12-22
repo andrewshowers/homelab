@@ -1,0 +1,51 @@
+---
+# Settings for the VM's playbook (deploy-local-runner.yml). Copy to
+# ~/.config/factory/vars.yml on the Mac and fill in; factory setup copies
+# it into the VM. No secrets go here: gh is logged in by hand.
+
+devbox_user: agent                 # matches lima.yaml
+devbox_git_name: ""                # commits stay authored by you
+devbox_git_email: ""               # your noreply address
+
+# Nothing but what the runner needs.
+devbox_install_claude_code: false
+devbox_install_rex: false
+devbox_rex_skill: false
+
+# npm never runs here: pnpm only, Codex from its release build.
+devbox_npm_blocked: true
+devbox_agent_npm_blocked: true
+devbox_codex_source: release
+
+devbox_push_guard_repos:
+  - code/REPO
+devbox_agent_coauthor: "BOT <ID+BOT@users.noreply.github.com>"
+devbox_agent_reviewers: [YOU]
+
+# A worker beside the full runner elsewhere: claims only `local` items.
+devbox_agent_runner: true
+devbox_agent_runner_worker_only: true
+devbox_agent_runner_where: the local-runner VM
+devbox_agent_runner_bot: BOT
+devbox_agent_runner_repos:
+  - code/REPO
+devbox_agent_runner_slots:
+  local: 1
+devbox_agent_runner_default_cli: claude   # same as the full runner
+# The same aliases as the full runner (copy its list), with local's
+# settings in both places.
+devbox_agent_runner_models:
+  local:
+    cli: codex
+    model: MODEL
+    pool: local
+    timeout_min: 180
+    cli_config:
+      model_provider: '"local"'
+      model_providers.local.name: '"local"'
+      model_providers.local.base_url: '"http://127.0.0.1:18080/v1"'
+      # Which API the server speaks (Codex's wire_api); check in phase 1.
+      # model_providers.local.wire_api: '"responses"'
+
+# Where the model appears inside the VM (factory's MODEL_PORT).
+local_runner_model_port: 18080

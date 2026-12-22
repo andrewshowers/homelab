@@ -1,0 +1,12 @@
+# ~/.config/factory/config: shell variables read by factory.
+
+# The command that starts the model server, listening on 127.0.0.1 only, on
+# MODEL_PORT, with an OpenAI-compatible API. For example, llama.cpp:
+MODEL_CMD='llama-server -m "$HOME/models/MODEL.gguf" --host 127.0.0.1 --port 18080 --jinja -c 65536'
+MODEL_PORT=18080
+
+# The Lima instance name.
+VM=factory
+
+# Where the VM clones this repo from (default: this clone's origin).
+# HOMELAB_URL=https://github.com/OWNER/homelab.git

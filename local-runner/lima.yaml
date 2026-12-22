@@ -1,0 +1,42 @@
+# Lima VM for the local-model runner (see README.md). Agents run in here;
+# the model runs on the Mac. The VM sees nothing of the Mac but one socket:
+# no shared folders, no forwarded ports, no access to the Mac's loopback.
+vmType: vz
+cpus: 4
+memory: 12GiB
+disk: 60GiB
+
+images:
+  - location: https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-arm64.qcow2
+    arch: aarch64
+
+# The agents' account. The devbox role expects its home under /home.
+user:
+  name: agent
+  home: /home/agent
+
+# Nothing from the Mac. (Lima's default is none since v1.2; stated here so
+# an older Lima doesn't share the home folder.)
+mounts: []
+
+containerd:
+  system: false
+  user: false
+
+networkOpts:
+  # Without this the guest reaches every service on the Mac's 127.0.0.1
+  # (host.lima.internal). The model comes in through the socket below.
+  hostLoopback: false
+
+portForwards:
+  # The model server: a socket on the Mac (factory on makes it, in front of
+  # the server's 127.0.0.1 port), appearing in the guest. A guest unit turns
+  # it back into 127.0.0.1:MODEL_PORT for the agent CLI.
+  - guestSocket: "/run/user/{{.UID}}/model.sock"
+    hostSocket: "{{.Home}}/.local/state/factory/model.sock"
+    reverse: true
+  # Nothing in the guest is forwarded to the Mac.
+  - guestIP: 0.0.0.0
+    guestIPMustBeZero: false
+    proto: any
+    ignore: true

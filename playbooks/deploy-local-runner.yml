@@ -1,0 +1,73 @@
+---
+# The local-runner VM (local-runner/README.md): runs inside the VM, against
+# itself, from a clone of this repo. Docker (for repos' local databases),
+# the devbox toolchain as a worker-only agent runner, and a user unit that
+# turns the model socket (forwarded from the Mac by Lima) into a TCP port on
+# 127.0.0.1 for the agent CLI.
+#
+#   sudo ansible-playbook -c local -i localhost, playbooks/deploy-local-runner.yml \
+#     -e @~/.config/factory/vars.yml
+- name: Configure the local-runner VM
+  hosts: localhost
+  connection: local
+  become: true
+  vars:
+    local_runner_model_port: 18080
+  pre_tasks:
+    - name: Check the variables
+      ansible.builtin.assert:
+        that:
+          - devbox_agent_runner_worker_only | default(false) | bool
+          - devbox_npm_blocked | default(false) | bool
+        fail_msg: >-
+          This VM is a worker beside a full runner, on a machine where npm
+          mustn't run: set devbox_agent_runner_worker_only and
+          devbox_npm_blocked (see local-runner/vars.example.yml).
+        quiet: true
+  roles:
+    - docker
+    - devbox
+  post_tasks:
+    - name: Install socat
+      ansible.builtin.apt:
+        name: socat
+        state: present
+
+    - name: Read the user's ID
+      ansible.builtin.command: id -u {{ devbox_user }}
+      register: local_runner_uid
+      changed_when: false
+      check_mode: false
+
+    # Lima creates the socket when the VM starts and the Mac side is up; the
+    # unit only connects to it per request, so the order doesn't matter.
+    - name: Install the model proxy unit
+      ansible.builtin.copy:
+        dest: "/home/{{ devbox_user }}/.config/systemd/user/model-proxy.service"
+        content: |
+          [Unit]
+          Description=The Mac's model server on 127.0.0.1:{{ local_runner_model_port }}
+
+          [Service]
+          ExecStart=/usr/bin/socat TCP-LISTEN:{{ local_runner_model_port }},bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:%t/model.sock
+          Restart=on-failure
+
+          [Install]
+          WantedBy=default.target
+        owner: "{{ devbox_user }}"
+        group: "{{ devbox_user }}"
+        mode: "0644"
+      register: local_runner_proxy_unit
+
+    - name: Start the model proxy
+      ansible.builtin.systemd_service:
+        name: model-proxy.service
+        scope: user
+        enabled: true
+        state: started
+        daemon_reload: "{{ local_runner_proxy_unit is changed }}"
+      become: true
+      become_user: "{{ devbox_user }}"
+      environment:
+        XDG_RUNTIME_DIR: /run/user/{{ local_runner_uid.stdout }}
+      ignore_errors: "{{ ansible_check_mode }}"

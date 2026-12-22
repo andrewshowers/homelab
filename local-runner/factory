@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# factory: the local-model runner on a Mac (see README.md).
+#
+#   factory setup    create the VM and configure it (again: same as update)
+#   factory update   pull this repo in the VM and run its playbook again
+#   factory on       start the model server and the VM (the runner with it)
+#   factory off      stop taking work, let a run finish, stop the VM and model
+#   factory status   what's running, and whether the VM can reach the model
+#
+# Settings: ~/.config/factory/config (shell variables, see config.example)
+# and ~/.config/factory/vars.yml (the VM's, see vars.example.yml).
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONF_DIR="$HOME/.config/factory"
+STATE="$HOME/.local/state/factory"
+VM=factory
+MODEL_PORT=18080
+MODEL_CMD=""
+# Where the VM clones this repo from: this clone's origin by default.
+HOMELAB_URL="$(git -C "$HERE" remote get-url origin 2>/dev/null || true)"
+# shellcheck source=/dev/null
+[[ -f "$CONF_DIR/config" ]] && source "$CONF_DIR/config"
+
+say() { printf 'factory: %s\n' "$*"; }
+die() { printf 'factory: %s\n' "$*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null || die "$1 not found: brew install $2"; }
+in_vm() { limactl shell --workdir / "$VM" -- "$@"; }
+vm_state() { limactl list --format '{{.Status}}' "$VM" 2>/dev/null || true; }
+
+pid_alive() { [[ -f "$1" ]] && kill -0 "$(cat "$1")" 2>/dev/null; }
+
+start_bg() {  # name, command...
+  local name=$1; shift
+  if pid_alive "$STATE/$name.pid"; then return; fi
+  nohup "$@" >>"$STATE/$name.log" 2>&1 &
+  echo $! >"$STATE/$name.pid"
+}
+
+stop_bg() {
+  local pidf="$STATE/$1.pid"
+  if pid_alive "$pidf"; then
+    kill "$(cat "$pidf")"
+    say "stopped $1"
+  fi
+  rm -f "$pidf"
+}
+
+model_up() { curl -fsS -o /dev/null --max-time 3 "http://127.0.0.1:$MODEL_PORT/v1/models"; }
+
+provision() {
+  [[ -f "$CONF_DIR/vars.yml" ]] || die "no $CONF_DIR/vars.yml (copy vars.example.yml)"
+  [[ -n "$HOMELAB_URL" ]] || die "no HOMELAB_URL (set it in $CONF_DIR/config)"
+  say "configuring the VM"
+  in_vm sudo apt-get -qq update
+  in_vm sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y ansible git
+  in_vm mkdir -p .config/factory
+  limactl copy "$CONF_DIR/vars.yml" "$VM:.config/factory/vars.yml"
+  in_vm bash -c "if [ -d homelab/.git ]; then git -C homelab pull --ff-only --quiet; \
+                 else git clone --quiet '$HOMELAB_URL' homelab; fi"
+  in_vm bash -c 'cd ~/homelab && sudo ansible-playbook -c local -i localhost, \
+                 playbooks/deploy-local-runner.yml -e @"$HOME/.config/factory/vars.yml"'
+}
+
+cmd_setup() {
+  need limactl lima
+  need socat socat
+  mkdir -p "$STATE"
+  if [[ -z "$(vm_state)" ]]; then
+    say "creating the VM"
+    limactl create --tty=false --name="$VM" "$HERE/lima.yaml"
+  fi
+  [[ "$(vm_state)" == Running ]] || limactl start "$VM"
+  provision
+  cat <<EOF
+factory: VM ready. Once, by hand:
+  limactl shell $VM gh auth login        # as the bot, with this machine's token
+  limactl shell $VM gh auth setup-git
+  limactl shell $VM gh repo clone OWNER/REPO code/REPO   # each runner repo
+  factory update                          # hooks into the new clones
+EOF
+}
+
+cmd_update() {
+  [[ "$(vm_state)" == Running ]] || die "the VM isn't running (factory on)"
+  provision
+}
+
+cmd_on() {
+  need limactl lima
+  need socat socat
+  [[ -n "$MODEL_CMD" ]] || die "no MODEL_CMD in $CONF_DIR/config"
+  mkdir -p "$STATE"
+  if pmset -g batt | grep -q "'Battery Power'"; then
+    say "on battery: a large model drains it fast and runs hot"
+  fi
+  start_bg model bash -c "$MODEL_CMD"
+  say "waiting for the model server on 127.0.0.1:$MODEL_PORT"
+  for _ in $(seq 1 120); do model_up && break; sleep 5; done
+  model_up || die "model server didn't come up; see $STATE/model.log"
+  rm -f "$STATE/model.sock"
+  start_bg socket socat "UNIX-LISTEN:$STATE/model.sock,fork,mode=600" "TCP:127.0.0.1:$MODEL_PORT"
+  [[ "$(vm_state)" == Running ]] || limactl start "$VM"
+  in_vm systemctl --user start agent-runner.timer model-proxy.service
+  say "on: the runner takes local work"
+}
+
+cmd_off() {
+  if [[ "$(vm_state)" == Running ]]; then
+    in_vm systemctl --user stop agent-runner.timer || true
+    say "runner stopped; waiting for a run in progress to finish (Ctrl-C to stop waiting)"
+    while in_vm systemctl --user list-units 'agent-*' --state=active --no-legend --plain \
+          | grep -q '^agent-[0-9]'; do
+      sleep 30
+    done
+    limactl stop "$VM"
+  fi
+  stop_bg socket
+  rm -f "$STATE/model.sock"
+  stop_bg model
+  say "off"
+}
+
+cmd_status() {
+  pid_alive "$STATE/model.pid" && say "model server: running" || say "model server: stopped"
+  model_up && say "model API: answering on 127.0.0.1:$MODEL_PORT" || say "model API: not answering"
+  pid_alive "$STATE/socket.pid" && say "model socket: up" || say "model socket: down"
+  say "VM: $(vm_state || echo none)"
+  if [[ "$(vm_state)" == Running ]]; then
+    in_vm curl -fsS -o /dev/null --max-time 3 "http://127.0.0.1:$MODEL_PORT/v1/models" \
+      && say "model from the VM: reachable" || say "model from the VM: not reachable"
+    in_vm bash -lc 'agent-runner status' || true
+  fi
+}
+
+case "${1:-}" in
+  setup) cmd_setup ;;
+  update) cmd_update ;;
+  on) cmd_on ;;
+  off) cmd_off ;;
+  status) cmd_status ;;
+  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
