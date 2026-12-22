@@ -193,6 +193,51 @@
   become_user: "{{ devbox_user }}"
   when: devbox_install_codex | bool
 
+# pnpm's release names its builds x64/arm64.
+- name: Download pnpm
+  ansible.builtin.get_url:
+    url: "https://github.com/pnpm/pnpm/releases/download/v{{ devbox_pnpm_version }}/pnpm-linux-{{ devbox_pnpm_arch }}.tar.gz"
+    dest: "/var/lib/devbox/pnpm-{{ devbox_pnpm_version }}-linux-{{ devbox_pnpm_arch }}.tar.gz"
+    checksum: "sha256:{{ devbox_pnpm_sha256[devbox_pnpm_arch] }}"
+    mode: "0644"
+  vars:
+    devbox_pnpm_arch: "{{ {'x86_64': 'x64', 'aarch64': 'arm64'}[ansible_facts.architecture] }}"
+  register: devbox_pnpm_tarball
+  when: devbox_install_pnpm | bool
+
+- name: Create pnpm's version directory
+  ansible.builtin.file:
+    path: "/home/{{ devbox_user }}/.local/share/pnpm/{{ devbox_pnpm_version }}"
+    state: directory
+    owner: "{{ devbox_user }}"
+    group: "{{ devbox_user }}"
+    mode: "0755"
+  when: devbox_install_pnpm | bool
+
+# The binary needs the dist/ folder next to it, so the whole archive stays
+# together. In check mode a new download hasn't happened, so nothing to read.
+- name: Unpack pnpm
+  ansible.builtin.unarchive:
+    src: "{{ devbox_pnpm_tarball.dest }}"
+    dest: "/home/{{ devbox_user }}/.local/share/pnpm/{{ devbox_pnpm_version }}"
+    remote_src: true
+    owner: "{{ devbox_user }}"
+    group: "{{ devbox_user }}"
+    creates: "/home/{{ devbox_user }}/.local/share/pnpm/{{ devbox_pnpm_version }}/pnpm"
+  when:
+    - devbox_install_pnpm | bool
+    - not (ansible_check_mode and devbox_pnpm_tarball is changed)
+
+- name: Link pnpm into ~/.local/bin
+  ansible.builtin.file:
+    src: "/home/{{ devbox_user }}/.local/share/pnpm/{{ devbox_pnpm_version }}/pnpm"
+    dest: "/home/{{ devbox_user }}/.local/bin/pnpm"
+    state: link
+    force: true
+    owner: "{{ devbox_user }}"
+    group: "{{ devbox_user }}"
+  when: devbox_install_pnpm | bool
+
 # --- Git ----------------------------------------------------------------------
 
 - name: Set the user's git identity

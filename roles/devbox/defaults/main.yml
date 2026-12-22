@@ -30,6 +30,16 @@ devbox_hugo_sha256: e11b3a4433f2812d7fbdb6f7ea87ab2cec47f76a06493b480a32f7201775
 # (npx playwright install), in the user's cache.
 devbox_playwright_version: "1.66.0"
 
+# pnpm, pinned standalone build from the GitHub release (no npm involved),
+# unpacked under ~/.local/share/pnpm/<version> and linked from ~/.local/bin.
+# The release publishes no checksums; these are of the assets as downloaded.
+# A repo's packageManager field still picks its own pnpm version.
+devbox_install_pnpm: true
+devbox_pnpm_version: "12.30.1"
+devbox_pnpm_sha256:
+  x64: 49bb526fbc273538be733746d044ac016f20b12c74bf57dd35f5296c433ca2c2
+  arm64: 678a1e17b3c7e2c47222b6b0c64e461bac9aa5a392c093fe86842591a9c48322
+
 # Installed once as devbox_user, then they update themselves. Claude Code
 # from its native installer into ~/.local/bin; Codex from npm with a
 # per-user prefix (~/.local), so its updates need no sudo.

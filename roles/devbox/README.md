@@ -2,7 +2,7 @@
 
 Toolchain for a VM where AI coding agents (Claude Code, Codex) work on
 personal projects: base dev packages, the GitHub CLI, Node.js from
-NodeSource, Hugo extended, Playwright's Chromium system libraries,
+NodeSource, pnpm, Hugo extended, Playwright's Chromium system libraries,
 pre-commit, the two agent CLIs and Rex. Pair it with `baseline` and `docker`
 (see `playbooks/deploy-devbox.yml`).
 
@@ -25,6 +25,8 @@ Tested on Debian 13 (genericcloud image).
 | `devbox_node_major` | `26` | NodeSource major version. nodejs is kept at the newest release of it, so changing this moves Node up or down |
 | `devbox_hugo_version` / `devbox_hugo_sha256` | `0.172.3` / its checksum | Hugo extended `.deb` from the GitHub release |
 | `devbox_playwright_version` | `1.66.0` | Version whose `install-deps chromium` installs the system libraries, once per version |
+| `devbox_install_pnpm` | `true` | Install pnpm for `devbox_user`: the standalone build from the GitHub release, unpacked under `~/.local/share/pnpm/<version>` and linked as `~/.local/bin/pnpm` (no npm) |
+| `devbox_pnpm_version` / `devbox_pnpm_sha256` | `12.30.1` / checksums per architecture (`x64`, `arm64`) | The pinned build. A repo's `packageManager` field still selects its own version |
 | `devbox_install_claude_code` | `true` | Install Claude Code for `devbox_user` |
 | `devbox_install_codex` | `true` | Install Codex for `devbox_user` |
 | `devbox_install_rex` | `true` | Install [Rex](https://www.superlogical.com/rex/) from its apt repository (pinned above Debian's unrelated `rex` package) and a personal Rex server for `devbox_user`: socket-activated, started at boot through lingering, reached over SSH only |
