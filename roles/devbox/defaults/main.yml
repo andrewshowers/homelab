@@ -189,15 +189,37 @@ devbox_agent_runner_repos: []
 # The GitHub account the devbox's gh is logged in as. Empty turns off the
 # assignment and @mention triggers and the stale-PR rebase.
 devbox_agent_runner_bot: ""
-# How many runs of each CLI at once.
+# How many runs of each pool at once. A pool is a CLI's name, or the pool a
+# model alias names. A runner only starts (and reaps) items of the pools
+# listed here, so runners on several machines can share the same repos.
 devbox_agent_runner_slots:
   claude: 1
   codex: 1
 devbox_agent_runner_default_cli: codex
-# Labels model:<alias> map to a CLI and model.
+# Labels model:<alias> map to a CLI and model, e.g.
+#   opus: {cli: claude, model: claude-opus-5-5}
+# Optional per alias: pool (letters and digits; default the CLI),
+# timeout_min, and cli_config: Codex settings passed as -c KEY=VALUE (TOML
+# values), such as a model provider for a local model:
+#   local:
+#     cli: codex
+#     model: NAME
+#     pool: local
+#     timeout_min: 180
+#     cli_config:
+#       model_provider: '"local"'
+#       model_providers.local.name: '"local"'
+#       model_providers.local.base_url: '"http://HOST:PORT/v1"'
+# Every runner sharing the repos needs the same aliases (they're read from
+# labels and mentions, and choose the pool).
 devbox_agent_runner_models: {}
 devbox_agent_runner_interval: 2min
 devbox_agent_runner_timeout_min: 60
+# Only claim and run: no triggers read, no PRs rebased. For a second runner
+# beside a full one that does those.
+devbox_agent_runner_worker_only: false
+# Where a failed run's log is, in the comment the runner posts.
+devbox_agent_runner_where: the devbox
 devbox_agent_runner_config:
   repos: "{{ devbox_agent_runner_repos }}"
   bot: "{{ devbox_agent_runner_bot }}"
@@ -205,3 +227,5 @@ devbox_agent_runner_config:
   default_cli: "{{ devbox_agent_runner_default_cli }}"
   models: "{{ devbox_agent_runner_models }}"
   timeout_min: "{{ devbox_agent_runner_timeout_min | int }}"
+  worker_only: "{{ devbox_agent_runner_worker_only | bool }}"
+  where: "{{ devbox_agent_runner_where }}"

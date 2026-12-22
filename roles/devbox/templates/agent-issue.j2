@@ -3,7 +3,7 @@
 """Start an agent on a GitHub issue or pull request, unattended.
 
   agent-issue [--claude|--codex] [--model NAME] [--effort LEVEL] [--slot N]
-              [--headless] [--dry-run] NUMBER [REPO_DIR]
+              [--config KEY=VALUE]... [--headless] [--dry-run] NUMBER [REPO_DIR]
 
 NUMBER is an issue or a pull request of the repo cloned at REPO_DIR (default:
 the current directory). Codex by default; --claude uses Claude Code.
@@ -19,6 +19,8 @@ Only text from people with write access to the repo reaches the agent. Each
 run gets a worktree under ~/agents/<repo>/, removed afterwards unless it
 holds work that wasn't pushed. --headless runs the agent without its
 terminal UI (for the runner). --slot picks the run's port range.
+--config passes a setting to Codex (-c KEY=VALUE, a TOML value), e.g. a
+model provider for a local model.
 --dry-run shows the plan and the prompt and changes nothing.
 
 Exit status: 0 done, 1 failed (worktree kept if it holds work), 3 nothing
@@ -33,7 +35,7 @@ PLAYWRIGHT_VERSION = {{ devbox_playwright_version | to_json }}
 REVIEWERS = {{ devbox_agent_reviewers | to_json }}
 # Model and effort per CLI when no --model/--effort is given; a CLI not
 # listed uses its own configured default.
-DEFAULTS = {{ devbox_agent_defaults | to_json }}
+DEFAULTS = __import__("json").loads({{ devbox_agent_defaults | to_json | to_json }})
 # A directory put first on the agent's PATH (npm and npx shims that refuse
 # and point at pnpm). Empty adds nothing.
 SHIM_DIR = {{ (devbox_agent_npm_blocked | bool) | ternary(devbox_npm_shim_dir, '') | to_json }}
@@ -393,12 +395,15 @@ def main():
     ap.add_argument("--model")
     ap.add_argument("--effort")
     ap.add_argument("--slot", type=int, default=0)
+    ap.add_argument("--config", action="append", default=[], metavar="KEY=VALUE")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("number", type=int)
     ap.add_argument("repo_dir", nargs="?", default=".")
     a = ap.parse_args()
     cli = a.cli or "codex"
+    if a.config and cli != "codex":
+        die("--config is for Codex only.")
     pinned = DEFAULTS.get(cli, {})
     a.model = a.model or pinned.get("model")
     a.effort = a.effort or pinned.get("effort")
@@ -573,6 +578,8 @@ def main():
             cmd += ["-m", a.model]
         if a.effort:
             cmd += ["-c", f'model_reasoning_effort="{a.effort}"']
+        for setting in a.config:
+            cmd += ["-c", setting]
     else:
         cmd = ["claude"] + (["-p"] if a.headless else []) + ["--permission-mode", "auto"]
         if a.model:

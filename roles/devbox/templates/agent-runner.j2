@@ -18,19 +18,26 @@ Triggers, accepted only from people with write access to the repo:
 The tick turns the first two into agent:go (and reacts with eyes to the
 comment), so the queue is every open issue and PR labelled agent:go.
 
-A queued item starts when its CLI has a free slot: agent:go becomes
+A queued item starts when its pool has a free slot: agent:go becomes
 agent:running, and agent-issue runs in a transient user unit
-agent-<slot>-<cli>-<repo>-<number> with a time limit. When it ends, the
+agent-<slot>-<pool>-<repo>-<number> with a time limit. When it ends, the
 label goes; on failure it becomes agent:failed. Labels agent:claude,
 agent:codex, model:<alias> and effort:<level> choose the agent; without
 them a PR keeps the agent and model of its last run.
+
+A pool is the CLI's name unless the model alias names another (a local
+model, say). A runner starts and reaps only items whose pool it has slots
+for, so several runners can share the repos: each leaves the others' work
+alone. A worker-only runner doesn't read triggers or rebase PRs; one
+full runner does that for all.
 
 Each tick also rebases the bot's open PRs that are behind their base (on
 GitHub's side); a PR that can't be rebased cleanly gets needs-rebase.
 Logs: journalctl --user -u agent-runner -u 'agent-*'
 """
 
-CONFIG = {{ devbox_agent_runner_config | to_json }}
+# Parsed as JSON, not pasted in as Python: JSON's true/false/null aren't Python.
+CONFIG = __import__("json").loads({{ devbox_agent_runner_config | to_json | to_json }})
 {% raw %}
 import fcntl
 import json
@@ -48,7 +55,7 @@ AGENT_ISSUE = HOME / ".local/bin/agent-issue"
 BOT = CONFIG["bot"]
 EFFORTS = ("low", "medium", "high", "xhigh")
 MARKER_RE = re.compile(r"<!-- agent run=\S+ cli=(\w+) model=(\S+) -->")
-UNIT_RE = re.compile(r"^agent-(\d+)-(claude|codex)-(.+)-(\d+)\.service$")
+UNIT_RE = re.compile(r"^agent-(\d+)-([A-Za-z0-9]+)-(.+)-(\d+)\.service$")
 LABELS = {
     "agent:go": ("0e8a16", "Queue an agent run (new run on an issue, refine on a PR)"),
     "agent:running": ("fbca04", "An agent run is in progress"),
@@ -275,7 +282,7 @@ def scan_repo(repo):
 
 
 def scan(repos):
-    if not BOT:
+    if not BOT or CONFIG.get("worker_only"):
         return
     for repo in repos:
         try:
@@ -293,7 +300,7 @@ def active_units():
     for line in p.stdout.splitlines():
         m = UNIT_RE.match(line.split()[0]) if line.strip() else None
         if m:
-            units.append(dict(slot=int(m.group(1)), cli=m.group(2), key=m.group(3),
+            units.append(dict(slot=int(m.group(1)), pool=m.group(2), key=m.group(3),
                               n=int(m.group(4))))
     return units
 
@@ -312,11 +319,16 @@ def last_marker(repo, n):
 
 
 def choose_agent(repo, item):
+    """(cli, model, effort, pool, alias) for an item, from its labels.
+
+    Without agent or model labels a PR keeps its last run's CLI and model
+    (and so the alias and pool that model belongs to).
+    """
     labels = item["labels"]
-    cli = model = effort = None
-    for alias, spec in CONFIG["models"].items():
-        if f"model:{alias}" in labels:
-            cli, model = spec["cli"], spec["model"]
+    cli = model = effort = alias = None
+    for name, spec in CONFIG["models"].items():
+        if f"model:{name}" in labels:
+            cli, model, alias = spec["cli"], spec["model"], name
     if cli is None:
         cli = "claude" if "agent:claude" in labels else "codex" if "agent:codex" in labels else None
     for level in EFFORTS:
@@ -326,7 +338,16 @@ def choose_agent(repo, item):
         prev = last_marker(repo, item["number"])
         if prev:
             cli, model = prev[0], (prev[1] if prev[1] != "default" else None)
-    return cli or CONFIG["default_cli"], model, effort
+            alias = next((name for name, spec in CONFIG["models"].items()
+                          if spec["cli"] == cli and spec["model"] == model), None)
+    cli = cli or CONFIG["default_cli"]
+    pool = CONFIG["models"][alias].get("pool", cli) if alias else cli
+    return cli, model, effort, pool, alias
+
+
+def timeout_min(alias):
+    spec = CONFIG["models"].get(alias) or {}
+    return int(spec.get("timeout_min") or CONFIG["timeout_min"])
 
 
 def start_queued(repos):
@@ -343,21 +364,23 @@ def start_queued(repos):
                 continue  # already running; agent:go stays for one more pass
             if (repo.name, n) not in QUEUED and not repo.has_label(n, "agent:go"):
                 continue  # the list lagged: it was started already
-            cli, model, effort = choose_agent(repo, item)
-            busy = sum(1 for u in running if u["cli"] == cli)
+            cli, model, effort, pool, alias = choose_agent(repo, item)
+            if pool not in CONFIG["slots"]:
+                continue  # another runner's work
+            busy = sum(1 for u in running if u["pool"] == pool)
             free = [s for s in range(total) if s not in {u["slot"] for u in running}]
-            if busy >= CONFIG["slots"].get(cli, 0) or not free:
-                log(f"{repo.name}#{n}: waiting for a {cli} slot")
+            if busy >= CONFIG["slots"][pool] or not free:
+                log(f"{repo.name}#{n}: waiting for a {pool} slot")
                 continue
             slot = free[0]
-            unit = f"agent-{slot}-{cli}-{repo.key}-{n}"
+            unit = f"agent-{slot}-{pool}-{repo.key}-{n}"
             repo.edit_labels(n, add=["agent:running"], remove=["agent:go", "agent:failed"])
             cmd = ["systemd-run", "--user", "--quiet", "--collect", f"--unit={unit}",
-                   f"--property=RuntimeMaxSec={CONFIG['timeout_min'] * 60}",
+                   f"--property=RuntimeMaxSec={timeout_min(alias) * 60}",
                    f"--setenv=PATH={os.environ.get('PATH', '')}",
                    f"--working-directory={repo.clone}", "--",
                    str(Path(sys.argv[0]).resolve()), "exec", str(repo.clone), repo.name, str(n), cli, str(slot),
-                   model or "", effort or ""]
+                   model or "", effort or "", alias or ""]
             p = subprocess.run(cmd, text=True, stderr=subprocess.PIPE)
             if p.returncode != 0:
                 log(f"{repo.name}#{n}: couldn't start {unit}: {p.stderr.strip()}")
@@ -365,23 +388,30 @@ def start_queued(repos):
                 continue
             log(f"{repo.name}#{n}: started {unit}"
                 + (f" (model {model})" if model else "") + (f" (effort {effort})" if effort else ""))
-            running.append(dict(slot=slot, cli=cli, key=repo.key, n=n))
+            running.append(dict(slot=slot, pool=pool, key=repo.key, n=n))
 
 
 def reap_stale(repos):
-    """agent:running with no unit: the run died (time limit, reboot)."""
+    """agent:running with no unit: the run died (time limit, reboot).
+
+    Only items in this runner's pools: another runner's runs have no unit
+    here.
+    """
     running = active_units()
     for repo in repos:
         for item in repo.labelled("agent:running"):
             n = item["number"]
-            if not any(u["key"] == repo.key and u["n"] == n for u in running) \
-                    and repo.has_label(n, "agent:running"):
+            if any(u["key"] == repo.key and u["n"] == n for u in running):
+                continue
+            if choose_agent(repo, item)[3] not in CONFIG["slots"]:
+                continue
+            if repo.has_label(n, "agent:running"):
                 repo.edit_labels(n, add=["agent:failed"], remove=["agent:running"])
                 log(f"{repo.name}#{n}: run ended without finishing (time limit or restart)")
 
 
 def rebase_stale_prs(repos):
-    if not BOT:
+    if not BOT or CONFIG.get("worker_only"):
         return
     for repo in repos:
         p = gh("pr", "list", "--author", BOT, "--state", "open", "--limit", "50", "--json",
@@ -430,13 +460,17 @@ def tick():
     return 0
 
 
-def run_one(clone, name, n, cli, slot, model, effort):
+def run_one(clone, name, n, cli, slot, model, effort, alias=""):
     """Inside the unit: run agent-issue, then settle the labels."""
     cmd = [str(AGENT_ISSUE), f"--{cli}", "--headless", "--slot", slot]
     if model:
         cmd += ["--model", model]
     if effort:
         cmd += ["--effort", effort]
+    # The alias's CLI settings (a model provider, say) come from the
+    # role's config, never from label text.
+    for key, value in ((CONFIG["models"].get(alias) or {}).get("cli_config") or {}).items():
+        cmd += ["--config", f"{key}={value}"]
     STATE.mkdir(parents=True, exist_ok=True)
     result_file = STATE / f"result-{name.replace('/', '_')}-{n}"
     result_file.unlink(missing_ok=True)
@@ -446,12 +480,13 @@ def run_one(clone, name, n, cli, slot, model, effort):
     result_file.unlink(missing_ok=True)
     # Say why on the item when the run did nothing or failed, so a trigger
     # never ends in silence. (Comments from the bot are never feedback.)
-    unit = os.environ.get("INVOCATION_ID") and f"agent-{slot}-{cli}-*-{n}"
+    unit = os.environ.get("INVOCATION_ID") and f"agent-{slot}-*-{n}"
     if code == 3:
         note = f"Nothing to do: {reason or 'see the devbox log.'}"
     elif code != 0:
         note = (f"The run failed{': ' + reason if reason else ''}. "
-                f"Log on the devbox: `journalctl --user -u '{unit or 'agent-*'}'`")
+                f"Log on {CONFIG.get('where') or 'the devbox'}: "
+                f"`journalctl --user -u '{unit or 'agent-*'}'`")
     else:
         note = ""
     if note:
@@ -466,7 +501,7 @@ def run_one(clone, name, n, cli, slot, model, effort):
 def status():
     repos = [Repo(c) for c in CONFIG["repos"]]
     for u in active_units():
-        log(f"running: slot {u['slot']} {u['cli']} {u['key']}#{u['n']}")
+        log(f"running: slot {u['slot']} {u['pool']} {u['key']}#{u['n']}")
     for repo in repos:
         for label in ("agent:go", "agent:failed", "needs-rebase"):
             for item in repo.labelled(label):
@@ -482,7 +517,7 @@ def main():
         return tick()
     if sys.argv[1] == "status":
         return status()
-    if sys.argv[1] == "exec" and len(sys.argv) == 9:
+    if sys.argv[1] == "exec" and len(sys.argv) in (9, 10):
         return run_one(*sys.argv[2:])
     print(__doc__, file=sys.stderr)
     return 2

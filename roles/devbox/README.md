@@ -45,7 +45,7 @@ Tested on Debian 13 (genericcloud image).
 | `devbox_claude_settings` | attribution off, deny `gh pr merge` | Merged into `~/.claude/settings.json`; other keys kept, lists unioned |
 | `devbox_codex_config` | `project_doc_fallback_filenames` | Top-level keys in `~/.codex/config.toml` (values are TOML) |
 | `devbox_push_guard_repos` | `[]` | Clones (under the home) that get a pre-push hook refusing pushes to `devbox_push_guard_branches` (`main`, `master`); missing clones are skipped. It replaces any existing pre-push hook (and, with `devbox_agent_issue`, commit-msg hook) |
-| `devbox_agent_issue` | `true` | Installs `agent-issue [--claude] [--model NAME] [--effort LEVEL] [--slot N] [--headless] [--dry-run] NUMBER [REPO_DIR]`. On an issue, Codex (or Claude Code) works it unattended in its own worktree under `~/agents/` and opens a PR; branches of the issue's closed PRs are deleted first. On a PR (or an issue with an open PR) it runs a refine pass: rebase onto the base if clean, then address feedback since the agent's last marked summary and unresolved threads. Only text from people with write access reaches the agent. Also installs a `commit-msg` hook in the guarded clones that adds `Co-authored-by` and `Agent: <cli>/<model>` trailers to commits made during a run |
+| `devbox_agent_issue` | `true` | Installs `agent-issue [--claude] [--model NAME] [--effort LEVEL] [--slot N] [--config KEY=VALUE]... [--headless] [--dry-run] NUMBER [REPO_DIR]` (`--config` passes `-c` settings to Codex). On an issue, Codex (or Claude Code) works it unattended in its own worktree under `~/agents/` and opens a PR; branches of the issue's closed PRs are deleted first. On a PR (or an issue with an open PR) it runs a refine pass: rebase onto the base if clean, then address feedback since the agent's last marked summary and unresolved threads. Only text from people with write access reaches the agent. Also installs a `commit-msg` hook in the guarded clones that adds `Co-authored-by` and `Agent: <cli>/<model>` trailers to commits made during a run |
 | `devbox_agent_port_base` | `41000` | Run slot N may use ports base + 100·N to base + 100·N + 99 for local servers |
 | `devbox_agent_coauthor` | `""` | `Name <noreply address>` for the `Co-authored-by` trailer; empty leaves it out |
 | `devbox_agent_reviewers` | `[]` | GitHub logins asked to review the PR after each run (a new request, so a new notification, after every refine run) |
@@ -53,11 +53,13 @@ Tested on Debian 13 (genericcloud image).
 | `devbox_agent_runner` | `false` | Installs `agent-runner` and a user timer that starts `agent-issue` runs from GitHub: issues assigned to the bot, comments starting with `@bot`, or the label `agent:go` (from people with write access). See [docs/agent-workflow.md](../../docs/agent-workflow.md) |
 | `devbox_agent_runner_repos` | `[]` | Clones (under the home) it watches |
 | `devbox_agent_runner_bot` | `""` | The bot account the devbox's `gh` is logged in as; empty turns off the assignment and mention triggers and the stale-PR rebase |
-| `devbox_agent_runner_slots` | `{claude: 1, codex: 1}` | Runs of each CLI at once |
+| `devbox_agent_runner_slots` | `{claude: 1, codex: 1}` | Runs of each pool at once. A pool is a CLI, or the pool a model alias names; a runner only starts and reaps items of its own pools, so runners on several machines can share repos |
 | `devbox_agent_runner_default_cli` | `codex` | Agent when no label or earlier run says otherwise |
-| `devbox_agent_runner_models` | `{}` | `model:<alias>` labels: alias → `{cli, model}` |
+| `devbox_agent_runner_models` | `{}` | `model:<alias>` labels: alias → `{cli, model}`, optionally `pool`, `timeout_min` and `cli_config` (Codex `-c` settings, e.g. a local model provider). Keep it the same on every runner sharing the repos |
 | `devbox_agent_runner_interval` | `2min` | Time between ticks |
-| `devbox_agent_runner_timeout_min` | `60` | Time limit per run |
+| `devbox_agent_runner_timeout_min` | `60` | Time limit per run (an alias's `timeout_min` wins) |
+| `devbox_agent_runner_worker_only` | `false` | Only claim and run: no trigger scan, no stale-PR rebase (a second runner beside a full one) |
+| `devbox_agent_runner_where` | `the devbox` | Named in the comment a failed run leaves, as where its log is |
 | `devbox_codex_rules` | forbid `gh pr merge`, `git push --no-verify` | Codex prefix rules in `~/.codex/rules/devbox.rules` (Codex's own `default.rules` is left alone) |
 
 Logins (Claude Code, Codex, `gh`) are interactive and stay manual.

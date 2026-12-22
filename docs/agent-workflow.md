@@ -77,7 +77,7 @@ gh issue edit 12 --add-label agent:go
 | `agent:failed` | runner | The run failed or timed out; a comment says why |
 | `needs-rebase` | runner | The bot's PR is behind its base and doesn't rebase cleanly |
 | `agent:claude`, `agent:codex` | person or mention | Which agent |
-| `model:<alias>` | person or mention | Which model (aliases set in the role) |
+| `model:<alias>` | person or mention | Which model (aliases set in the role; an alias can send the run to another runner, see below) |
 | `effort:low` … `effort:xhigh` | person or mention | Reasoning effort |
 
 Without agent labels, a PR keeps the agent and model of its last run, and
@@ -134,6 +134,24 @@ journalctl --user -u agent-runner -u 'agent-*'       # logs
 systemctl --user stop 'agent-0-codex-*'              # stop a run
 agent-issue --dry-run 12 ~/code/REPO                 # what a run would do
 ```
+
+## More than one runner
+
+Runners on several machines can share the same repos, e.g. a second one
+on a machine with a GPU that serves a local model:
+
+- Each model alias may name a **pool** (default: its CLI). A runner has
+  slots only for its own pools, and starts and reaps only items whose
+  pool it has slots for, so runners never claim each other's work.
+- Every runner has the same aliases, so a mention or label means the same
+  thing everywhere (`@BOT local ...` sets `model:local` on any of them).
+- One runner is full. The others are **worker-only**: they don't read
+  triggers or rebase PRs, they only claim and run.
+- An alias can carry its own time limit and Codex settings (`-c`), such
+  as a model provider pointing at a local server.
+- A PR keeps the pool of its last run unless labelled otherwise, so a PR
+  a local model opened is refined by that model.
+- A queued item whose runner is off just waits.
 
 ## Trust
 
