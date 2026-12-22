@@ -17,13 +17,22 @@ devbox_packages:
   - libimage-exiftool-perl   # the blog's image-metadata pre-commit hook
   - bubblewrap              # Codex's sandbox (it falls back to a bundled copy)
 
+# Debian's name for the machine's architecture (amd64 or arm64), for apt
+# repositories and .deb downloads.
+devbox_deb_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts.architecture] }}"
+
 # Node.js from NodeSource. Even majors become LTS each October.
 devbox_node_major: 26
 
-# Hugo extended, pinned .deb from the GitHub release (checksum from the
-# release's checksums.txt).
+# Hugo extended, pinned .deb from the GitHub release (checksums per
+# architecture, from the release's checksums.txt). On arm64 the plain
+# build is the extended one (0.172.3 ships the same tarball under both
+# names and no hugo_extended arm64 .deb).
 devbox_hugo_version: "0.172.3"
-devbox_hugo_sha256: e11b3a4433f2812d7fbdb6f7ea87ab2cec47f76a06493b480a32f7201775c131
+devbox_hugo_sha256:
+  amd64: e11b3a4433f2812d7fbdb6f7ea87ab2cec47f76a06493b480a32f7201775c131
+  arm64: 30d3f4a3672e513817b7d94d95fbdf1ec94448de064a71e6aaf78716917f852f
+devbox_hugo_deb_file: "{{ (devbox_deb_arch == 'amd64') | ternary('hugo_extended', 'hugo') }}_{{ devbox_hugo_version }}_linux-{{ devbox_deb_arch }}.deb"
 
 # System libraries for Playwright's Chromium, installed through Playwright's
 # own install-deps at this version. Browsers themselves are per project

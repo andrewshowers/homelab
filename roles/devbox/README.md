@@ -3,7 +3,7 @@
 Toolchain for a VM where AI coding agents (Claude Code, Codex) work on
 personal projects: base dev packages, the GitHub CLI, Node.js from
 NodeSource, pnpm, Hugo extended, Playwright's Chromium system libraries,
-pre-commit, the two agent CLIs and Rex. Pair it with `baseline` and `docker`
+pre-commit, the two agent CLIs and Rex. Works on amd64 and arm64. Pair it with `baseline` and `docker`
 (see `playbooks/deploy-devbox.yml`).
 
 The VM's network isolation is the security boundary. `devbox_user` keeps
@@ -23,7 +23,8 @@ Tested on Debian 13 (genericcloud image).
 | `devbox_user` | `andrew` | The user agents run as. Must exist |
 | `devbox_packages` | see `defaults/main.yml` | Base packages |
 | `devbox_node_major` | `26` | NodeSource major version. nodejs is kept at the newest release of it, so changing this moves Node up or down |
-| `devbox_hugo_version` / `devbox_hugo_sha256` | `0.172.3` / its checksum | Hugo extended `.deb` from the GitHub release |
+| `devbox_deb_arch` | from the machine | `amd64` or `arm64`, for apt repositories and `.deb` downloads |
+| `devbox_hugo_version` / `devbox_hugo_sha256` | `0.172.3` / checksums per Debian architecture | Hugo extended `.deb` from the GitHub release (on arm64 the plain build, which is the extended one) |
 | `devbox_playwright_version` | `1.66.0` | Version whose `install-deps chromium` installs the system libraries, once per version |
 | `devbox_install_pnpm` | `true` | Install pnpm for `devbox_user`: the standalone build from the GitHub release, unpacked under `~/.local/share/pnpm/<version>` and linked as `~/.local/bin/pnpm` (no npm) |
 | `devbox_pnpm_version` / `devbox_pnpm_sha256` | `12.30.1` / checksums per architecture (`x64`, `arm64`) | The pinned build. A repo's `packageManager` field still selects its own version |
